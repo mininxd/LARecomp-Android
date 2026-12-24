@@ -1,0 +1,149 @@
+name: MCLA Android APK
+
+on:
+  push:
+    branches: [main]
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: mcla-android-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    name: Build MCLA for Android ARM64
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    env:
+      ANDROID_NDK_VERSION: 30.0.16248370
+      ANDROID_PLATFORM: android-35
+      SDK_COMMIT: f5337cdc947ff6d4c4196737e2c807a48f2a1fc2
+    steps:
+      - name: Check out LARecomp host
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out private game executable
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: mininxd/mcla-private-build-input
+          path: android/game
+          ssh-key: ${{ secrets.MCLA_GAME_REPO_KEY }}
+          persist-credentials: false
+
+      - name: Install Android SDK, NDK, and native SDK build dependencies
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$ANDROID_PLATFORM" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ninja-build clang lld libvulkan-dev libgtk-3-dev libx11-xcb-dev libxss-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev autoconf
+          echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
+
+      - name: Verify private game input
+        run: |
+          test -s android/game/default.xex
+          sha256sum android/game/default.xex
+
+      - name: Clone the pinned ReXGlue SDK and apply the Android port
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/rexglue-sdk"
+          git clone --recursive https://github.com/rexglue/rexglue-sdk.git "$sdk"
+          git -C "$sdk" checkout "$SDK_COMMIT"
+          git -C "$sdk" submodule update --init --recursive
+          for patch in \
+            rexglue-android-arm64.patch \
+            rexglue-turnip-loader.patch \
+            rexglue-driver-cache-path.patch \
+            rexglue-vulkan-pipeline-background-work.patch \
+            rexglue-vulkan-occlusion-query-pipeline-wait.patch \
+            rexglue-android-present-filters.patch \
+            rexglue-android-sdl-event-pump.patch \
+            rexglue-pipeline-storage-layout.patch \
+            rexglue-android-present-stats.patch \
+            rexglue-vulkan-frame-start-sync.patch \
+            rexglue-android-bionic-link.patch \
+            rexglue-android-driver-selection.patch \
+            rexglue-android-stereo-diagnostic.patch; do
+            git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
+          done
+
+      - name: Build native ReXGlue code generator
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/rexglue-sdk"
+          cmake -S "$sdk" -B "$sdk/out/build/linux-amd64" -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DREXGLUE_USE_VULKAN=ON \
+            -DREXGLUE_USE_D3D12=OFF \
+            -DREXGLUE_ENABLE_FSR=OFF \
+            -DREXGLUE_ENABLE_TRACY=OFF \
+            -DCMAKE_INSTALL_PREFIX="$sdk/out/install/linux-amd64"
+          cmake --build "$sdk/out/build/linux-amd64" --target rexglue --parallel 2
+
+      - name: Generate game code on the runner
+        run: cd android && "$RUNNER_TEMP/rexglue-sdk/out/linux-amd64/rexglue" codegen mcla_manifest.toml
+
+      - name: Build the patched ReXGlue Android runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          sdk="$RUNNER_TEMP/rexglue-sdk"
+          cmake -S "$sdk" -B "$sdk/out/build/android-arm64" -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DREXGLUE_USE_VULKAN=ON \
+            -DREXGLUE_USE_D3D12=OFF \
+            -DREXGLUE_ENABLE_FSR=OFF \
+            -DREXGLUE_ENABLE_TRACY=OFF \
+            -DCMAKE_INSTALL_PREFIX="$sdk/out/install/android-arm64"
+          cmake --build "$sdk/out/build/android-arm64" --parallel 2
+          cmake --install "$sdk/out/build/android-arm64"
+
+      - name: Compile the recompiled game host for Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S android -B out/build/android-arm64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DANDROID_ABI=arm64-v8a \
+            -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DREXGLUE_CODEGEN_EXECUTABLE="$RUNNER_TEMP/rexglue-sdk/out/linux-amd64/rexglue" \
+            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/rexglue-sdk/out/install/android-arm64"
+          cmake --build out/build/android-arm64 --target mcla --parallel 2
+
+      - name: Package, sign, and verify APK
+        run: scripts/package_android_apk.sh
+
+      - name: Encrypt APK for private delivery
+        env:
+          MCLA_ARTIFACT_KEY: ${{ secrets.MCLA_ARTIFACT_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$MCLA_ARTIFACT_KEY"
+          gpg --batch --yes --pinentry-mode loopback --passphrase "$MCLA_ARTIFACT_KEY" \
+            --symmetric --cipher-algo AES256 --output MCLA-arm64.apk.gpg MCLA-arm64.apk
+          sha256sum MCLA-arm64.apk.gpg
+          rm MCLA-arm64.apk
+
+      - name: Upload encrypted APK artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: MCLA-Android-arm64-encrypted
+          path: MCLA-arm64.apk.gpg
+          if-no-files-found: error
+          retention-days: 14
