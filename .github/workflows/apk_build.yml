@@ -84,6 +84,8 @@ jobs:
           set -euo pipefail
           sdk="$RUNNER_TEMP/rexglue-sdk"
           cmake -S "$sdk" -B "$sdk/out/build/linux-amd64" -G Ninja \
+            -DCMAKE_C_COMPILER=clang \
+            -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release \
             -DREXGLUE_USE_VULKAN=ON \
             -DREXGLUE_USE_D3D12=OFF \
