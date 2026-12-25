@@ -9,6 +9,7 @@
 #include "generated/default/mcla_init.h"
 
 #include "mcla_app.h"
+#include "android_log.h"
 
 #include <atomic>
 #include <chrono>
@@ -107,6 +108,11 @@ class FallbackAudioSystem : public rex::audio::sdl::SDLAudioSystem {
         return X_STATUS_SUCCESS;
       }
       REXLOG_WARN("audio: no usable output device, running silent");
+      mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "AUDIO",
+                              "No usable SDL audio output device (idx=%zu); running SilentAudioDriver",
+                              index);
+      mcla::logx::WriteDriver("WARN", "AUDIO",
+                              "CreateDriver fallback -> SilentAudioDriver (idx=%zu)", index);
     }
     *out_driver = new SilentAudioDriver(memory_, semaphore);
     return X_STATUS_SUCCESS;
@@ -143,6 +149,9 @@ std::unique_ptr<rex::system::IAudioSystem> CreateMclaAudioSystem(
   SDL_SetHint(SDL_HINT_ANDROID_LOW_LATENCY_AUDIO, low_latency ? "1" : "0");
   REXLOG_INFO("audio: Android low-latency path {} (mcla_audio_low_latency)",
               low_latency ? "enabled" : "disabled; using the normal mixer path");
+  mcla::logx::WriteDriver("INFO", "AUDIO", "CreateMclaAudioSystem: backend=%s low_latency=%s",
+                          REXCVAR_GET(mcla_audio).c_str(),
+                          low_latency ? "enabled" : "disabled (normal mixer)");
 #endif
   return FallbackAudioSystem::Create(function_dispatcher);
 }

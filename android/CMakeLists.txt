@@ -34,9 +34,13 @@ set(MCLA_SOURCES
     src/shader_prepare.cpp
     src/shader_storage_files.cpp
     src/dev_pad.cpp
+    src/android_log.cpp
 )
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 add_library(mcla SHARED ${MCLA_SOURCES})
 set_target_properties(mcla PROPERTIES OUTPUT_NAME main)
 rexglue_setup_target(mcla GPU_PLUGINS xenos)
+if(ANDROID)
+    target_link_libraries(mcla PRIVATE log)
+endif()

@@ -4,6 +4,7 @@
 #include "automatic_api.h"
 #include "pc_triggers.h"
 #include "fps_counter.h"
+#include "android_log.h"
 
 #include <cstdint>
 #include <chrono>
@@ -284,7 +285,13 @@ constexpr const char* kRequiredGameFiles[] = {
 // run: use the folder mcla.toml names, else find the extracted game next to the
 // executable or, as the build leaves it, in the repository a few folders up,
 // and load the Xenos GPU plugin.
+void MclaApp::OnPostInitLogging() {
+  mcla::logx::AttachRexSinks();
+  mcla::logx::WriteApp(4, "MCLA", "ReXGlue logging sink attached");
+}
+
 void MclaApp::OnConfigurePaths(rex::PathConfig& paths) {
+  mcla::logx::InitEarly();
 #ifdef _WIN32
   WaitForRestartedGame();
 #endif
@@ -338,11 +345,22 @@ bool MclaApp::ConstructRuntime(const rex::PathConfig& paths) {
           "in that file to where it is now (or run the setup again on this install folder to choose where the game is).",
           configured_game_root_file_.string(), configured_game_root_.string(), problem);
       REXLOG_ERROR("{}", message);
+      mcla::logx::WriteObject(mcla::logx::ObjSeverity::Error, "VFS", "%s", message.c_str());
+      mcla::logx::FlushAll();
       rex::ShowSimpleMessageBox(rex::SimpleMessageBoxType::Error, message);
       return false;
     }
   }
-  return rex::ReXApp::ConstructRuntime(paths);
+  mcla::logx::WriteApp(4, "MCLA", "ConstructRuntime: game_data_root='%s' config='%s'",
+                       paths.game_data_root.string().c_str(), paths.config_path.string().c_str());
+  const bool ok = rex::ReXApp::ConstructRuntime(paths);
+  if (!ok) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Error, "RUNTIME",
+                            "rex::ReXApp::ConstructRuntime failed (game_data_root=%s)",
+                            paths.game_data_root.string().c_str());
+    mcla::logx::FlushAll();
+  }
+  return ok;
 }
 
 #ifdef _WIN32
@@ -852,6 +870,9 @@ void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
     if (!config.graphics) {
       REXLOG_ERROR("could not load the xenos GPU plugin with backend '{}'; trying its default",
                    backend);
+      mcla::logx::WriteObject(mcla::logx::ObjSeverity::Error, "GPU",
+                              "LoadGpuPlugin('xenos', '%s') failed; falling back to default",
+                              backend.c_str());
     }
   }
 #ifdef _WIN32
@@ -861,6 +882,16 @@ void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
   if (!config.graphics) {
     config.graphics = rex::system::LoadGpuPlugin(config.gpu_plugin);
   }
+  mcla::logx::WriteDriver(config.graphics ? "INFO" : "ERROR", "GPU",
+                          "OnPreSetup: requested='%s' plugin='%s' loaded=%s",
+                          backend.c_str(), config.gpu_plugin.c_str(),
+                          config.graphics ? "YES" : "NO");
+  if (!config.graphics) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Danger, "GPU",
+                            "No GPU plugin loaded after fallback (plugin=%s)",
+                            config.gpu_plugin.c_str());
+  }
+  mcla::logx::FlushAll();
   ApplyPcDefaults();
   MclaMigrateAntiAliasing();
   MclaApplyPreset();
@@ -1165,6 +1196,8 @@ void MclaApp::FollowCursorSetting() {
 
 void MclaApp::OnPostLaunchModule(rex::system::XThread* thread) {
   (void)thread;
+  mcla::logx::WriteApp(4, "MCLA", "OnPostLaunchModule: guest module started");
+  mcla::logx::FlushAll();
   MclaApplyAspectRatio(window());
   MclaShaderStorageAfterPreload(runtime());
 }
@@ -1174,6 +1207,8 @@ bool MclaApp::OnWindowCloseRequested() {
   MclaSaveMenuSettings();
   MclaPcTriggersShutdown();  // the DualSense's triggers back to slack: the process ends without further notice
   MclaPumpWakeShutdownBegins();  // the window closes now: the title is terminated next
+  mcla::logx::WriteApp(4, "MCLA", "OnWindowCloseRequested: flushing logs");
+  mcla::logx::FlushAll();
   return true;
 }
 
@@ -1181,9 +1216,12 @@ void MclaApp::OnGuestThreadExit(rex::system::XThread* thread) {
   (void)thread;
   MclaPcTriggersShutdown();  // every way the title ends comes here, QUIT GAME and the dev pad's close included
   MclaPumpWakeShutdownBegins();
+  mcla::logx::WriteApp(4, "MCLA", "OnGuestThreadExit: flushing logs");
+  mcla::logx::FlushAll();
 }
 
 void MclaApp::OnPostSetup() {
+  mcla::logx::WriteApp(4, "MCLA", "OnPostSetup: configuring frame timing, dev pad, VFS symlinks");
   ConfigureFrameTiming();
   FollowCursorSetting();
 
@@ -1196,6 +1234,7 @@ void MclaApp::OnPostSetup() {
   if (runtime() && runtime()->file_system()) {
     runtime()->file_system()->RegisterSymbolicLink("t:", "\\Device\\Harddisk0\\Partition1");
   }
+  mcla::logx::FlushAll();
 }
 
 namespace {
@@ -1242,6 +1281,10 @@ class FpsCounter final : public rex::ui::ImGuiDialog {
         logged_ = now;
         REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
                     "{} samples, not display scanout", fps_, p50_, p95_, times.size());
+        const auto game = mcla::GetGameUpdateStats();
+        mcla::logx::WriteDriver("INFO", "RUNTIME",
+                                "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples)",
+                                fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples);
       }
     }
     if (overlay) {
@@ -1307,6 +1350,8 @@ void MclaApp::OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) {
 }
 
 void MclaApp::OnShutdown() {
+  mcla::logx::WriteApp(4, "MCLA", "OnShutdown: releasing dialogs and flushing logs");
   fps_counter_.reset();
   video_borders_.reset();
+  mcla::logx::FlushAll();
 }

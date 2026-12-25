@@ -2,6 +2,7 @@
 // address is and where the analysis came from.
 
 #include "generated/default/mcla_init.h"
+#include "android_log.h"
 
 #include <atomic>
 #include <chrono>
@@ -244,6 +245,9 @@ void mcla_single_tile(PPCRegister& r7, PPCRegister& r8, PPCRegister& r18, PPCReg
           logged_larger = true;
           REXLOG_WARN("larger tiles: not used, {} of the tile surface cache's {} slots are taken",
                       larger_cache.used, kTileCacheSlots);
+          mcla::logx::WriteDriver("WARN", "RENDER",
+                                  "larger tiles skipped: tile cache full (%u/%u slots)",
+                                  larger_cache.used, kTileCacheSlots);
         }
         larger_height = 0;
       }
@@ -254,6 +258,9 @@ void mcla_single_tile(PPCRegister& r7, PPCRegister& r8, PPCRegister& r18, PPCReg
       REXLOG_INFO(
           "larger tiles: a {}x MSAA pass of {}x{} in {} tiles of {} rows (the game's: {} of {})",
           msaa, r28.u32, r25.u32, larger_count, larger_height, game_count, r8.u32);
+      mcla::logx::WriteDriver("INFO", "RENDER",
+                              "larger tiles active: %ux MSAA %ux%u -> %u tiles of %u rows (game %u of %u)",
+                              msaa, r28.u32, r25.u32, larger_count, larger_height, game_count, r8.u32);
     }
   }
   g_last_msaa = msaa;

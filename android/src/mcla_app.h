@@ -21,6 +21,7 @@ class MclaApp : public rex::ReXApp {
   }
 
  protected:
+  void OnPostInitLogging() override;
   void OnConfigurePaths(rex::PathConfig& paths) override;
   // A game folder named by game_data_root in mcla.toml that is gone, or has lost files, stops the start with a
   // message that says which folder; the SDK's own check says only that a folder does not exist.
