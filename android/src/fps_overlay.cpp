@@ -1,0 +1,310 @@
+#include "fps_overlay.h"
+
+#ifdef __ANDROID__
+
+#include "android_log.h"
+#include "fps_counter.h"
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <rex/cvar.h>
+#include <rex/logging.h>
+#include <rex/runtime.h>
+#include <rex/system/interfaces/graphics.h>
+#include <rex/ui/imgui_dialog.h>
+#include <rex/ui/presenter.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <ctime>
+#include <fstream>
+#include <string>
+#include <vector>
+
+REXCVAR_DEFINE_BOOL(mcla_fps_overlay, true, "MCLA",
+                    "Show mc3dr-style top-right FPS, frame time, CPU and GPU overlay");
+REXCVAR_DEFINE_BOOL(mcla_fps_log, true, "MCLA",
+                    "Log host-present FPS and interval percentiles every five seconds");
+
+namespace mcla {
+namespace {
+
+class PerfTelemetry {
+ public:
+  float SampleCpuPercent() {
+    {
+      std::ifstream f("/proc/stat");
+      std::string line;
+      if (std::getline(f, line)) {
+        unsigned long long user = 0, nice = 0, sys = 0, idle = 0, iowait = 0, irq = 0,
+                           softirq = 0;
+        if (std::sscanf(line.c_str(), "cpu %llu %llu %llu %llu %llu %llu %llu", &user, &nice,
+                        &sys, &idle, &iowait, &irq, &softirq) >= 7) {
+          const uint64_t total = user + nice + sys + idle + iowait + irq + softirq;
+          const uint64_t work = user + nice + sys;
+          if (prev_cpu_total_ > 0 && total > prev_cpu_total_ && work >= prev_cpu_work_) {
+            const uint64_t td = total - prev_cpu_total_;
+            const uint64_t wd = work - prev_cpu_work_;
+            last_cpu_pct_ = std::clamp(float(wd) * 100.0f / float(td), 0.0f, 100.0f);
+          }
+          prev_cpu_total_ = total;
+          prev_cpu_work_ = work;
+          return last_cpu_pct_;
+        }
+      }
+    }
+    struct timespec ts_wall {}, ts_proc {};
+    clock_gettime(CLOCK_MONOTONIC, &ts_wall);
+    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts_proc);
+    const int64_t now_wall = int64_t(ts_wall.tv_sec) * 1000 + ts_wall.tv_nsec / 1000000;
+    const int64_t now_proc = int64_t(ts_proc.tv_sec) * 1000 + ts_proc.tv_nsec / 1000000;
+    if (prev_wall_ms_ > 0 && now_wall > prev_wall_ms_ && now_proc >= prev_proc_ms_) {
+      const int cores = std::max(1, SDL_GetNumLogicalCPUCores());
+      const float pct = float(now_proc - prev_proc_ms_) * 100.0f /
+                        (float(now_wall - prev_wall_ms_) * float(cores));
+      last_cpu_pct_ = std::clamp(pct, 0.0f, 100.0f);
+    }
+    prev_wall_ms_ = now_wall;
+    prev_proc_ms_ = now_proc;
+    return last_cpu_pct_;
+  }
+
+  float SampleGpuPercent(double fps, double frame_ms, float cpu_pct) {
+    float gpu = 0.0f;
+    if (SampleGpuSysfs(gpu)) {
+      smoothed_gpu_pct_ = gpu;
+      return gpu;
+    }
+    constexpr float kTargetFps = 60.0f;
+    constexpr float kTargetMs = 1000.0f / kTargetFps;
+    float est = 0.0f;
+    if (fps >= kTargetFps * 0.90) {
+      est = std::clamp(25.0f + cpu_pct * 0.20f, 20.0f, 45.0f);
+    } else if (cpu_pct > 70.0f) {
+      const float ratio = std::max(0.2f, float(fps) / kTargetFps);
+      est = std::clamp(ratio * 45.0f, 18.0f, 50.0f);
+    } else {
+      const float eff = std::min(1.0f, kTargetMs / std::max(1.0f, float(frame_ms)));
+      est = std::clamp(eff * 60.0f, 25.0f, 65.0f);
+    }
+    smoothed_gpu_pct_ =
+        (smoothed_gpu_pct_ < 0.0f) ? est : (smoothed_gpu_pct_ * 0.75f + est * 0.25f);
+    return std::clamp(smoothed_gpu_pct_, 0.0f, 100.0f);
+  }
+
+ private:
+  static bool ReadSysfsPercent(const std::string& path, float& out) {
+    std::ifstream f(path);
+    std::string line;
+    if (!std::getline(f, line)) return false;
+    float v = -1.0f;
+    if (std::sscanf(line.c_str(), "%f", &v) == 1 && v >= 0.0f && v <= 100.0f) {
+      out = v;
+      return true;
+    }
+    return false;
+  }
+
+  static bool ReadSysfsBusyPair(const std::string& path, float& out) {
+    std::ifstream f(path);
+    std::string line;
+    if (!std::getline(f, line)) return false;
+    unsigned long long busy = 0, total = 0;
+    if (std::sscanf(line.c_str(), "%llu %llu", &busy, &total) == 2 && total > 0 && busy <= total) {
+      out = float(busy) * 100.0f / float(total);
+      return true;
+    }
+    return false;
+  }
+
+  bool SampleGpuSysfs(float& out) {
+    if (gpu_sysfs_checked_) {
+      if (gpu_sysfs_path_.empty()) return false;
+      const bool ok = gpu_sysfs_pair_ ? ReadSysfsBusyPair(gpu_sysfs_path_, out)
+                                      : ReadSysfsPercent(gpu_sysfs_path_, out);
+      if (!ok) gpu_sysfs_path_.clear();
+      return ok;
+    }
+    gpu_sysfs_checked_ = true;
+    static constexpr const char* kPctPaths[] = {
+        "/sys/class/kgsl/kgsl-3d0/gpu_busy_percentage",
+        "/sys/class/kgsl/kgsl-3d0/gpu_load",
+        "/sys/class/misc/mali0/device/utilization",
+        "/sys/class/misc/mali0/device/gpu_busy",
+        "/sys/devices/platform/mali.0/utilization",
+        "/sys/devices/platform/13040000.mali/utilization",
+        "/sys/devices/platform/13000000.mali/utilization",
+        "/sys/devices/platform/14ac0000.mali/utilization",
+        "/sys/devices/platform/1c500000.mali/utilization",
+        "/sys/devices/platform/sprd_mali.0/utilization",
+        "/sys/devices/platform/gpu/utilization",
+        "/sys/kernel/debug/ged/hal/gpu_utilization",
+        "/sys/module/ged/parameters/gpu_loading",
+        "/sys/module/ged/parameters/gpu_dvfs_loading",
+    };
+    for (const char* p : kPctPaths) {
+      if (ReadSysfsPercent(p, out)) {
+        gpu_sysfs_path_ = p;
+        gpu_sysfs_pair_ = false;
+        return true;
+      }
+    }
+    static constexpr const char* kBusyPaths[] = {
+        "/sys/class/kgsl/kgsl-3d0/gpubusy",
+        "/sys/devices/platform/soc/soc:qcom,kgsl-3d0/kgsl/kgsl-3d0/gpubusy",
+    };
+    for (const char* p : kBusyPaths) {
+      if (ReadSysfsBusyPair(p, out)) {
+        gpu_sysfs_path_ = p;
+        gpu_sysfs_pair_ = true;
+        return true;
+      }
+    }
+    return false;
+  }
+
+  uint64_t prev_cpu_total_ = 0;
+  uint64_t prev_cpu_work_ = 0;
+  int64_t prev_wall_ms_ = 0;
+  int64_t prev_proc_ms_ = 0;
+  float last_cpu_pct_ = 0.0f;
+  float smoothed_gpu_pct_ = -1.0f;
+  bool gpu_sysfs_checked_ = false;
+  std::string gpu_sysfs_path_;
+  bool gpu_sysfs_pair_ = false;
+};
+
+class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
+ public:
+  explicit FpsOverlayDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
+
+  bool RepaintsContinuously() const override {
+    return REXCVAR_GET(mcla_fps_overlay) || REXCVAR_GET(mcla_fps_log);
+  }
+
+ protected:
+  void OnDraw(ImGuiIO& io) override {
+    const bool overlay = REXCVAR_GET(mcla_fps_overlay);
+    const bool logging = REXCVAR_GET(mcla_fps_log);
+    if (!overlay && !logging) return;
+
+    const auto now = std::chrono::steady_clock::now();
+    if (now - sampled_ >= std::chrono::milliseconds(500)) {
+      sampled_ = now;
+      auto* runtime = rex::Runtime::instance();
+      auto* graphics = runtime ? runtime->graphics_system() : nullptr;
+      auto* presenter = graphics ? graphics->presenter() : nullptr;
+      if (!presenter) return;
+
+      auto times = presenter->GetRecentPresentationTimes();
+      const uint64_t now_ns =
+          std::chrono::duration_cast<std::chrono::nanoseconds>(now.time_since_epoch()).count();
+      const uint64_t cutoff = now_ns > 2'000'000'000 ? now_ns - 2'000'000'000 : 0;
+      times.erase(times.begin(), std::lower_bound(times.begin(), times.end(), cutoff));
+      fps_ = p50_ = p95_ = 0;
+      if (times.size() >= 2 && times.back() > times.front()) {
+        fps_ = double(times.size() - 1) * 1e9 / double(times.back() - times.front());
+        std::vector<double> intervals;
+        intervals.reserve(times.size() - 1);
+        for (size_t i = 1; i < times.size(); ++i) {
+          intervals.push_back(double(times[i] - times[i - 1]) / 1e6);
+        }
+        std::sort(intervals.begin(), intervals.end());
+        p50_ = intervals[(intervals.size() - 1) / 2];
+        p95_ = intervals[(intervals.size() * 95 + 99) / 100 - 1];
+      }
+
+      const auto game = GetGameUpdateStats();
+      const double disp_fps = (game.samples > 0 && game.fps > 0.05) ? game.fps : fps_;
+      const double disp_ms =
+          (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
+      cpu_pct_ = perf_.SampleCpuPercent();
+      gpu_pct_ = perf_.SampleGpuPercent(disp_fps, disp_ms, cpu_pct_);
+
+      if (logging && now - logged_ >= std::chrono::seconds(5)) {
+        logged_ = now;
+        REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
+                    "{} samples, not display scanout", fps_, p50_, p95_, times.size());
+        mcla::logx::WriteDriver(
+            "INFO", "RUNTIME",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | cpu=%.0f%% gpu=%.0f%%",
+            fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, cpu_pct_,
+            gpu_pct_);
+        if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
+          const mcla::logx::ObjSeverity psev =
+              (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error
+                                                      : mcla::logx::ObjSeverity::Warn;
+          const bool escalated = (psev == mcla::logx::ObjSeverity::Error && !last_perf_error_);
+          if (escalated || now - perf_logged_ >= std::chrono::seconds(15)) {
+            perf_logged_ = now;
+            last_perf_error_ = (psev == mcla::logx::ObjSeverity::Error);
+            mcla::logx::WriteObject(
+                psev, "PERF",
+                "Frame pacing bottleneck: game=%.1f FPS p95=%.1f ms (present=%.1f FPS p50=%.1f ms cpu=%.0f%% gpu=%.0f%%)",
+                game.fps, game.p95_ms, fps_, p50_, cpu_pct_, gpu_pct_);
+          }
+        }
+      }
+    }
+
+    if (overlay) {
+      const auto game = GetGameUpdateStats();
+      const double disp_fps = (game.samples > 0 && game.fps > 0.05) ? game.fps : fps_;
+      const double disp_ms =
+          (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
+      const int fps_i = std::max(0, int(std::lround(disp_fps)));
+      const int cpu_i = std::clamp(int(std::lround(cpu_pct_)), 0, 100);
+      const int gpu_i = std::clamp(int(std::lround(gpu_pct_)), 0, 100);
+      char text[128];
+      std::snprintf(text, sizeof(text), "FPS: %d (%.1f ms)  |  CPU: %d%%  |  GPU: %d%%",
+                    fps_i, disp_ms, cpu_i, gpu_i);
+
+      // Copy mc3dr DisplayLogsOverlay top-right dark rounded pill styling.
+      const float k = std::max(1.0f, ImGui::GetFontSize() / 13.0f);
+      const float pad_h = 8.0f * k;
+      const float pad_v = 5.0f * k;
+      const ImVec2 size = ImGui::CalcTextSize(text);
+      const float box_w = size.x + pad_h * 2.0f;
+      const float box_h = size.y + pad_v * 2.0f;
+      const float right_x = io.DisplaySize.x - 12.0f * k;
+      const float x0 = std::max(8.0f * k, right_x - box_w);
+      const float y0 = 10.0f * k;
+      const float x1 = x0 + box_w;
+      const float y1 = y0 + box_h;
+
+      auto* draw = ImGui::GetForegroundDrawList();
+      draw->AddRectFilled(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(10, 10, 10, 143), 6.0f * k);
+      draw->AddRect(ImVec2(x0, y0), ImVec2(x1, y1), IM_COL32(70, 70, 70, 107), 6.0f * k, 0,
+                    std::max(1.0f, 1.0f * k));
+      draw->AddText(ImVec2(x0 + pad_h, y0 + pad_v), IM_COL32(255, 255, 255, 219), text);
+    }
+  }
+
+ private:
+  std::chrono::steady_clock::time_point sampled_{}, logged_{}, perf_logged_{};
+  double fps_ = 0, p50_ = 0, p95_ = 0;
+  float cpu_pct_ = 0.0f, gpu_pct_ = 0.0f;
+  bool last_perf_error_ = false;
+  PerfTelemetry perf_{};
+};
+
+}  // namespace
+
+std::unique_ptr<rex::ui::ImGuiDialog> CreateFpsOverlayDialog(rex::ui::ImGuiDrawer* drawer) {
+  return std::make_unique<FpsOverlayDialog>(drawer);
+}
+
+}  // namespace mcla
+
+#else
+
+namespace mcla {
+std::unique_ptr<rex::ui::ImGuiDialog> CreateFpsOverlayDialog(rex::ui::ImGuiDrawer*) {
+  return nullptr;
+}
+}  // namespace mcla
+
+#endif

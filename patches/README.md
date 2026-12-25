@@ -48,8 +48,10 @@ clean checkout:
     and `vulkan_require_fill_mode_non_solid` (all false by default on Android)
     so ARM Mali/PowerVR/Adreno GPUs initialize and skip vertex memexport safely;
     default `vulkan_dynamic_rendering=false` on Android TBDR; cap background
-    pipeline/shader threads to avoid big.LITTLE contention; disable immediate
-    present mode by default on Android; log mobile GPU vendor architecture.
+    pipeline/shader threads to avoid big.LITTLE contention; disable immediate and
+    mailbox present modes by default on Android (use FIFO to avoid 200-400 FPS
+    UI spin); run mobile SPIR-V optimization (`spirv_mobile_opt`) on shader
+    modules before `vkCreateShaderModule`; log mobile GPU vendor architecture.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

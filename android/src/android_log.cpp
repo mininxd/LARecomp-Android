@@ -153,7 +153,8 @@ void UtcTimeString(char* buf, size_t size) {
   std::strftime(buf, size, "%Y-%m-%d %H:%M:%S UTC", &tm_buf);
 }
 
-std::FILE* OpenFirstWritable(const char* filename, std::string& out_path) {
+std::FILE* OpenFirstWritable(const char* filename, std::string& out_path,
+                               bool append_existing = false, bool* out_resumed = nullptr) {
   std::vector<std::string> candidates;
   candidates.emplace_back(std::string("/sdcard/mcla/") + filename);
   candidates.emplace_back(std::string("/storage/emulated/0/mcla/") + filename);
@@ -161,14 +162,22 @@ std::FILE* OpenFirstWritable(const char* filename, std::string& out_path) {
     candidates.emplace_back(g_files_dir + "/" + filename);
   }
   candidates.emplace_back(filename);
+  if (out_resumed) *out_resumed = false;
   for (const std::string& p : candidates) {
     std::error_code ec;
     const auto parent = std::filesystem::path(p).parent_path();
     if (!parent.empty()) {
       std::filesystem::create_directories(parent, ec);
     }
-    if (std::FILE* f = std::fopen(p.c_str(), "w")) {
+    bool has_content = false;
+    if (append_existing) {
+      const auto sz = std::filesystem::file_size(p, ec);
+      has_content = !ec && sz > 0;
+    }
+    const char* mode = (append_existing && has_content) ? "a" : "w";
+    if (std::FILE* f = std::fopen(p.c_str(), mode)) {
       out_path = p;
+      if (out_resumed) *out_resumed = (append_existing && has_content);
       return f;
     }
   }
@@ -212,20 +221,62 @@ void EnsureDriverFileLocked() {
   std::fflush(g_driver_file);
 }
 
+// Forward declaration so EnsureObjectFileLocked can pre-seed prior session keys.
+uint64_t HashObjectLine(const char* section, const char* body);
+
+void SeedObjectKeysFromFileLocked(const std::string& path) {
+  std::FILE* rf = std::fopen(path.c_str(), "r");
+  if (!rf) return;
+  char line[4096];
+  while (std::fgets(line, sizeof(line), rf)) {
+    size_t len = std::strlen(line);
+    while (len > 0 && (line[len - 1] == '\n' || line[len - 1] == '\r')) {
+      line[--len] = '\0';
+    }
+    if (line[0] != '[') continue;
+    // Line format: "[    0.594] [WARN  ] [SECTION] body"
+    const char* b1 = std::strchr(line, ']');
+    const char* b2 = b1 ? std::strchr(b1 + 1, ']') : nullptr;
+    const char* s_open = b2 ? std::strchr(b2 + 1, '[') : nullptr;
+    const char* s_close = s_open ? std::strchr(s_open + 1, ']') : nullptr;
+    if (!s_open || !s_close) continue;
+    std::string sec(s_open + 1, s_close);
+    while (!sec.empty() && sec.back() == ' ') sec.pop_back();
+    const char* body = s_close + 1;
+    while (*body == ' ') ++body;
+    if (g_obj_seen.size() < kMaxPersistedObjectKeys) {
+      g_obj_seen.insert(HashObjectLine(sec.c_str(), body));
+    }
+  }
+  std::fclose(rf);
+}
+
 void EnsureObjectFileLocked() {
   if (g_obj_file) return;
-  g_obj_file = OpenFirstWritable("object_logs.txt", g_obj_path);
+  // Never reset object_logs.txt across close/reopen: append to existing history
+  // and pre-seed deduplication hashes from prior runs.
+  bool resumed = false;
+  g_obj_file = OpenFirstWritable("object_logs.txt", g_obj_path, true, &resumed);
   if (!g_obj_file) return;
+  if (resumed) {
+    SeedObjectKeysFromFileLocked(g_obj_path);
+  }
   char time_str[64] = {};
   UtcTimeString(time_str, sizeof(time_str));
-  std::fprintf(g_obj_file,
-               "=== MCLA Android 3D Object, Render, Shader & Audio Accuracy Log ===\n"
-               "# Mode: WARN and ERROR only (INFO and OK filtered out)\n"
-               "# Format: [SSSSS.MMM] [LEVEL ] [SECTION] message\n"
-               "# Levels: [WARN  ] minor  [ERROR ] broken draw/audio  [DANGER] critical\n"
-               "\n"
-               "=== SESSION START %s ===\n",
-               time_str);
+  if (!resumed) {
+    std::fprintf(g_obj_file,
+                 "=== MCLA Android 3D Object, Render, Shader & Audio Accuracy Log ===\n"
+                 "# Mode: WARN, ERROR and DANGER only (persistent across restarts)\n"
+                 "# Format: [SSSSS.MMM] [LEVEL ] [SECTION] message\n"
+                 "# Levels: [WARN  ] minor  [ERROR ] broken draw/audio  [DANGER] critical\n"
+                 "\n"
+                 "=== SESSION START %s ===\n",
+                 time_str);
+  } else {
+    std::fprintf(g_obj_file,
+                 "\n=== SESSION RESUMED %s (known_unique=%zu) ===\n",
+                 time_str, g_obj_seen.size());
+  }
   std::fflush(g_obj_file);
 }
 
@@ -293,6 +344,14 @@ void RecordAppLine(int prio, const char* category, const char* text) {
   }
 }
 
+bool IsBenignObjectNoise(std::string_view text) {
+  return text.find("Available Vulkan physical devices") != std::string_view::npos ||
+         text.find("] * 0: ") != std::string_view::npos ||
+         text.find("file 'gamecontrollerdb.txt' does not exist") != std::string_view::npos ||
+         text.find("no shader pack at ") != std::string_view::npos ||
+         text.find("[NtCreateFile] FAILED: path='t:\\") != std::string_view::npos;
+}
+
 const char* ClassifyObjectSection(std::string_view cat, std::string_view text) {
   if (cat == "apu" || text.find("audio") != std::string_view::npos ||
       text.find("XMA") != std::string_view::npos || text.find("AAudio") != std::string_view::npos) {
@@ -340,7 +399,9 @@ class MclaSpdlogSink final : public spdlog::sinks::base_sink<std::mutex> {
                                    : (msg.level >= spdlog::level::err ? ObjSeverity::Error
                                                                       : ObjSeverity::Warn);
       const char* section = ClassifyObjectSection(cat, text);
-      WriteObject(osev, section, "[%s] %s", cat.c_str(), text.c_str());
+      if (msg.level >= spdlog::level::err || !IsBenignObjectNoise(text)) {
+        WriteObject(osev, section, "[%s] %s", cat.c_str(), text.c_str());
+      }
       if (cat == "gpu" || text.find("Vulkan") != std::string_view::npos ||
           text.find("xenos") != std::string_view::npos || text.find("Turnip") != std::string_view::npos ||
           text.find("AdrenoTools") != std::string_view::npos ||

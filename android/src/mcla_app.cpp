@@ -4,6 +4,7 @@
 #include "automatic_api.h"
 #include "pc_triggers.h"
 #include "fps_counter.h"
+#include "fps_overlay.h"
 #include "android_log.h"
 
 #include <cstdint>
@@ -51,6 +52,9 @@
 #endif
 
 #include <rex/platform.h>
+#if REX_PLATFORM_ANDROID
+#include <SDL3/SDL.h>
+#endif
 #include <rex/runtime.h>
 #include <rex/system.h>
 #include <rex/system/gpu_plugin.h>
@@ -59,10 +63,6 @@
 
 #ifdef __ANDROID__
 REXCVAR_DECLARE(int32_t, mcla_fps);  // Defined in frame_timing.cpp.
-REXCVAR_DEFINE_BOOL(mcla_fps_overlay, true, "MCLA",
-                    "Show successful host-present FPS (not guest swaps or display scanout)");
-REXCVAR_DEFINE_BOOL(mcla_fps_log, true, "MCLA",
-                    "Log host-present FPS and interval percentiles every five seconds");
 #endif
 
 REXCVAR_DEFINE_STRING(mcla_gpu_backend, "any", "MCLA",
@@ -830,6 +830,12 @@ const char* MclaRecommendedBackend() {
 #endif
 
 void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
+#if REX_PLATFORM_ANDROID
+  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+  SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
+  SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+  SDL_SetHint(SDL_HINT_ENABLE_SCREEN_KEYBOARD, "0");
+#endif
   config.audio_factory = &CreateMclaAudioSystem;
   // Every controller is player one. The SDK's default gives each pad its own
   // player in connection order and never reuses a number, so a second gamepad
@@ -1120,10 +1126,22 @@ void MclaApp::ApplyPcDefaults() {
       {"edram_tiles", "4096"},
       {"render_target_max_height", "1024"},
 #if REX_PLATFORM_ANDROID
-      // Aggressive UMA LPDDR trim + 4x AF bandwidth cap for mobile TBDR GPUs.
+      // Aggressive UMA LPDDR trim + bilinear/trilinear default for mobile TBDR GPUs
+      // (DXT textures decompress to RGBA8, so AF>1 multiplies memory bandwidth).
       {"render_target_trim_seconds", "20"},
       {"gpu_memory_pressure_percent", "80"},
-      {"anisotropic_override", "2"},
+      {"anisotropic_override", "0"},
+      // Mobile TBDR pacing & shader-compile stall elimination:
+      // - Keep FIFO vsync (mailbox spun the presenter at 200-400 FPS on Mali).
+      // - Never stall 440+ ms synchronously inside occlusion query pipeline compiles.
+      // - Allow MCLA invalid fetch constants so draws are not dropped/broken.
+      {"vulkan_allow_present_mode_mailbox", "false"},
+      {"vulkan_occlusion_query_async_pipelines", "true"},
+      {"vulkan_occlusion_query_pipeline_wait_ms", "0"},
+      {"vulkan_async_skip_incomplete_frames_max_ms", "16"},
+      {"gpu_allow_invalid_fetch_constants", "true"},
+      {"mcla_foliage_shadows", "false"},
+      {"mcla_fullscreen_blur", "false"},
 #else
       {"render_target_trim_seconds", "60"},
       {"gpu_memory_pressure_percent", "90"},
@@ -1246,77 +1264,6 @@ void MclaApp::OnPostSetup() {
 
 namespace {
 
-#ifdef __ANDROID__
-class FpsCounter final : public rex::ui::ImGuiDialog {
- public:
-  explicit FpsCounter(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
-  // OnDraw samples the presenter and writes the periodic log. Without UI
-  // repaints neither happens if the guest presents off the UI thread.
-  bool RepaintsContinuously() const override {
-    return REXCVAR_GET(mcla_fps_overlay) || REXCVAR_GET(mcla_fps_log);
-  }
-
- protected:
-  void OnDraw(ImGuiIO&) override {
-    const bool overlay = REXCVAR_GET(mcla_fps_overlay);
-    const bool logging = REXCVAR_GET(mcla_fps_log);
-    if (!overlay && !logging) return;
-    const auto now = std::chrono::steady_clock::now();
-    if (now - sampled_ >= std::chrono::milliseconds(500)) {
-      sampled_ = now;
-      auto* runtime = rex::Runtime::instance();
-      auto* graphics = runtime ? runtime->graphics_system() : nullptr;
-      auto* presenter = graphics ? graphics->presenter() : nullptr;
-      if (!presenter) return;
-      auto times = presenter->GetRecentPresentationTimes();
-      const uint64_t now_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(
-          now.time_since_epoch()).count();
-      const uint64_t cutoff = now_ns > 2'000'000'000 ? now_ns - 2'000'000'000 : 0;
-      times.erase(times.begin(), std::lower_bound(times.begin(), times.end(), cutoff));
-      fps_ = p50_ = p95_ = 0;
-      if (times.size() >= 2 && times.back() > times.front()) {
-        fps_ = double(times.size() - 1) * 1e9 / double(times.back() - times.front());
-        std::vector<double> intervals;
-        for (size_t i = 1; i < times.size(); ++i) {
-          intervals.push_back(double(times[i] - times[i - 1]) / 1e6);
-        }
-        std::sort(intervals.begin(), intervals.end());
-        p50_ = intervals[(intervals.size() - 1) / 2];
-        p95_ = intervals[(intervals.size() * 95 + 99) / 100 - 1];
-      }
-      if (logging && now - logged_ >= std::chrono::seconds(5)) {
-        logged_ = now;
-        REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
-                    "{} samples, not display scanout", fps_, p50_, p95_, times.size());
-        const auto game = mcla::GetGameUpdateStats();
-        mcla::logx::WriteDriver("INFO", "RUNTIME",
-                                "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples)",
-                                fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples);
-      }
-    }
-    if (overlay) {
-      char text[80];
-      const auto game = mcla::GetGameUpdateStats();
-      if (game.samples) {
-        std::snprintf(text, sizeof(text), "Game updates %.1f FPS  p95 %.0f ms",
-                      game.fps, game.p95_ms);
-      } else {
-        std::snprintf(text, sizeof(text), "Game updates --");
-      }
-      auto* draw = ImGui::GetForegroundDrawList();
-      const ImVec2 size = ImGui::CalcTextSize(text);
-      draw->AddRectFilled(ImVec2(10, 10), ImVec2(22 + size.x, 22 + size.y),
-                          IM_COL32(0, 0, 0, 180), 4);
-      draw->AddText(ImVec2(16, 16), IM_COL32(255, 255, 255, 255), text);
-    }
-  }
-
- private:
-  std::chrono::steady_clock::time_point sampled_{}, logged_{};
-  double fps_ = 0, p50_ = 0, p95_ = 0;
-};
-#endif
-
 class VideoBorders final : public rex::ui::ImGuiDialog {
  public:
   explicit VideoBorders(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
@@ -1345,9 +1292,7 @@ class VideoBorders final : public rex::ui::ImGuiDialog {
 }
 
 void MclaApp::OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) {
-#ifdef __ANDROID__
-  fps_counter_ = std::make_unique<FpsCounter>(drawer);
-#endif
+  fps_counter_ = mcla::CreateFpsOverlayDialog(drawer);
   const auto* display = window();
   if (display && display->GetActualPhysicalHeight() &&
       uint64_t(display->GetActualPhysicalWidth()) * 9 >
