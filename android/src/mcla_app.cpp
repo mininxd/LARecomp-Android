@@ -1169,8 +1169,11 @@ void MclaApp::ApplyPcDefaults() {
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
       {"vulkan_pipeline_cache_file", "true"},
-      // Full native resolution by default for accurate rendering (dynamic resolution opt-in).
-      {"mcla_dynamic_resolution", "false"},
+      // Dynamic 3D scene resolution (20%-100%) adapts automatically on mobile GPUs
+      // while preserving full shadows, foliage, and city/traffic LOD accuracy.
+      {"mcla_dynamic_resolution", "true"},
+      {"mcla_dynamic_res_min", "20"},
+      {"mcla_dynamic_res_max", "100"},
       {"scene_resolution_percent", "100"},
       // Keep the guest video mode at 720 lines. On the tested Galaxy S23,
       // the experimental 644-line mode repeatedly faulted during loading;

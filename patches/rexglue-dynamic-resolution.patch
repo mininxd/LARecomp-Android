@@ -48,9 +48,9 @@ index 807c7a71..e27e9a7b 100644
      // The game sets it from its own setting, like temporal_aa.
      .transient();
 +REXCVAR_DEFINE_INT32(scene_resolution_percent, 100, "GPU",
-+                     "Dynamic 3D scene resolution scale percentage (25-100) using squeezed scene "
++                     "Dynamic 3D scene resolution scale percentage (20-100) using squeezed scene "
 +                     "rendering + direct resolve stretch (works without FSR)")
-+    .range(25, 100)
++    .range(20, 100)
 +    .lifecycle(rex::cvar::Lifecycle::kHotReload);
  REXCVAR_DEFINE_STRING(temporal_aa_upscale_available, "unknown", "GPU",
                        "FSR upscaling, set by the GPU plugin when the first frame ends: whether "
@@ -96,7 +96,7 @@ index 807c7a71..e27e9a7b 100644
      frame.mode = TaaMode::kVectors;
    }
 -  if (frame.mode == TaaMode::kOff) {
-+  const int32_t scale_pct = std::clamp(REXCVAR_GET(scene_resolution_percent), 25, 100);
++  const int32_t scale_pct = std::clamp(REXCVAR_GET(scene_resolution_percent), 20, 100);
 +  const bool want_scale_only = (frame.mode == TaaMode::kOff) && (scale_pct < 100);
 +  if (!want_scale_only && frame.mode == TaaMode::kOff) {
      taa_last_done_ = false;

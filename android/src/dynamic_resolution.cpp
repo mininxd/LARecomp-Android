@@ -15,22 +15,22 @@
 
 REXCVAR_DEFINE_BOOL(
     mcla_dynamic_resolution, REX_PLATFORM_ANDROID != 0, "MCLA",
-    "Dynamically scale 3D scene resolution (25%..100%) based on game update FPS")
+    "Dynamically scale 3D scene resolution (20%..100%) based on game update FPS")
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(
-    mcla_dynamic_res_min, 25, "MCLA",
-    "Minimum dynamic resolution scale percentage (lowest 25%)")
-    .range(25, 100)
+    mcla_dynamic_res_min, 20, "MCLA",
+    "Minimum dynamic resolution scale percentage (lowest 20%)")
+    .range(20, 100)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(
     mcla_dynamic_res_max, 100, "MCLA",
     "Maximum dynamic resolution scale percentage")
-    .range(25, 100)
+    .range(20, 100)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(
     mcla_dynamic_res_start, REX_PLATFORM_ANDROID ? 50 : 100, "MCLA",
     "Initial scene resolution scale percentage when dynamic resolution starts")
-    .range(25, 100)
+    .range(20, 100)
     .lifecycle(rex::cvar::Lifecycle::kHotReload);
 REXCVAR_DEFINE_INT32(
     mcla_dynamic_res_target_fps, 30, "MCLA",
@@ -103,15 +103,15 @@ void ApplyPercent(uint32_t to, bool up, Clock::time_point now, const char* reaso
 }  // namespace
 
 void InitDynamicResolution() {
-  const uint32_t lo = uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_min), 25, 100));
-  const uint32_t hi = std::max(lo, uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_max), 25, 100)));
+  const uint32_t lo = uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_min), 20, 100));
+  const uint32_t hi = std::max(lo, uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_max), 20, 100)));
   if (!REXCVAR_GET(mcla_dynamic_resolution)) {
     g_percent.store(100, std::memory_order_release);
     g_initialized.store(true, std::memory_order_release);
     return;
   }
   const uint32_t initial =
-      SnapStep(uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_start), 25, 100)), lo, hi);
+      SnapStep(uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_start), 20, 100)), lo, hi);
   g_percent.store(initial, std::memory_order_release);
   rex::cvar::SetFlagByName("scene_resolution_percent", std::to_string(initial));
   const auto now = Clock::now();
@@ -159,8 +159,8 @@ void TickDynamicResolution() {
   g_window_start = now;
   g_frames = 0;
 
-  const uint32_t lo = uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_min), 25, 100));
-  const uint32_t hi = std::max(lo, uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_max), 25, 100)));
+  const uint32_t lo = uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_min), 20, 100));
+  const uint32_t hi = std::max(lo, uint32_t(std::clamp(REXCVAR_GET(mcla_dynamic_res_max), 20, 100)));
   const uint32_t cur = std::clamp(g_percent.load(std::memory_order_relaxed), lo, hi);
   const float target = float(std::clamp(REXCVAR_GET(mcla_dynamic_res_target_fps), 20, 60));
   const FpsBand band = BandForTarget(target);
@@ -176,7 +176,7 @@ void TickDynamicResolution() {
     if (!just_raised_drop && !severe_drop && g_low_streak < 2u) {
       return;
     }
-    const float ratio = std::max(0.25f, fps / band.scale_ref);
+    const float ratio = std::max(0.20f, fps / band.scale_ref);
     uint32_t to = SnapStep(uint32_t(float(cur) * std::sqrt(ratio)), lo, hi);
     if (to >= cur) {
       to = (cur > lo + kStep) ? (cur - kStep) : lo;
