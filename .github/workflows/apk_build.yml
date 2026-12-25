@@ -74,7 +74,8 @@ jobs:
             rexglue-android-bionic-link.patch \
             rexglue-android-driver-selection.patch \
             rexglue-android-stereo-diagnostic.patch \
-            rexglue-android-numeric-from-chars.patch; do
+            rexglue-android-numeric-from-chars.patch \
+            rexglue-android-mobile-vulkan.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 

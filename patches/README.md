@@ -42,6 +42,14 @@ clean checkout:
 12. `rexglue-android-numeric-from-chars.patch` — use `portable_float_from_chars`
     on Android (`REX_PLATFORM_ANDROID`) and `libc++` where floating-point
     `std::from_chars` is unavailable.
+13. `rexglue-android-mobile-vulkan.patch` — mobile-GPU Vulkan compatibility and
+    TBDR/big.LITTLE tuning: honor `vulkan_require_vertex_pipeline_stores_and_atomics`,
+    `vulkan_require_fragment_stores_and_atomics`, `vulkan_require_geometry_shader`,
+    and `vulkan_require_fill_mode_non_solid` (all false by default on Android)
+    so ARM Mali/PowerVR/Adreno GPUs initialize and skip vertex memexport safely;
+    default `vulkan_dynamic_rendering=false` on Android TBDR; cap background
+    pipeline/shader threads to avoid big.LITTLE contention; disable immediate
+    present mode by default on Android; log mobile GPU vendor architecture.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

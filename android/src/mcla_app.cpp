@@ -1119,9 +1119,16 @@ void MclaApp::ApplyPcDefaults() {
       {"shared_memory_hot_page_ms", "10000"},
       {"edram_tiles", "4096"},
       {"render_target_max_height", "1024"},
+#if REX_PLATFORM_ANDROID
+      // Aggressive UMA LPDDR trim + 4x AF bandwidth cap for mobile TBDR GPUs.
+      {"render_target_trim_seconds", "20"},
+      {"gpu_memory_pressure_percent", "80"},
+      {"anisotropic_override", "2"},
+#else
       {"render_target_trim_seconds", "60"},
       {"gpu_memory_pressure_percent", "90"},
       {"anisotropic_override", "5"},
+#endif
 #if REX_PLATFORM_ANDROID
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
