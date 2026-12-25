@@ -260,7 +260,7 @@ index 9ab70c7b..7a05a2c4 100644
  
          builder_->createStore(color, color_variable);
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 2b4487da..8fbfa38c 100644
+index 2b4487da..ebf53340 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -128,6 +128,26 @@ REXCVAR_DEFINE_BOOL(
@@ -520,25 +520,14 @@ index 2b4487da..8fbfa38c 100644
    scratch_buffer_last_usage_submission_ = submission_current;
    scratch_buffer_used_ = true;
    return ScratchBufferAcquisition(*this, new_scratch_buffer, initial_stage_mask,
-@@ -4950,6 +5066,25 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -4950,6 +5066,14 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
          g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
          return true;
        }
-+      if (REXCVAR_GET(vulkan_draw_frustum_culling)) {
-+        if (primitive_polygonal) {
-+          const auto cull_mode_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
-+          if (cull_mode_cntl.cull_front && cull_mode_cntl.cull_back &&
-+              cull_mode_cntl.poly_mode == xenos::PolygonModeEnable::kDisabled) {
-+            g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
-+            return true;
-+          }
-+        }
-+        draw_util::ViewportInfo cull_vp;
-+        draw_util::GetViewportInfo(
-+            regs, texture_cache_ ? texture_cache_->draw_resolution_scale_x() : 1,
-+            texture_cache_ ? texture_cache_->draw_resolution_scale_y() : 1, false,
-+            false, false, cull_vp);
-+        if (!cull_vp.xy_extent[0] || !cull_vp.xy_extent[1]) {
++      if (REXCVAR_GET(vulkan_draw_frustum_culling) && primitive_polygonal) {
++        const auto cull_mode_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
++        if (cull_mode_cntl.cull_front && cull_mode_cntl.cull_back &&
++            cull_mode_cntl.poly_mode == xenos::PolygonModeEnable::kDisabled) {
 +          g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
 +          return true;
 +        }
@@ -546,7 +535,7 @@ index 2b4487da..8fbfa38c 100644
        const uint32_t cull_color_mask =
            pixel_shader
                ? draw_util::GetNormalizedColorMask(regs, pixel_shader->writes_color_targets())
-@@ -4975,9 +5110,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -4975,9 +5099,9 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    // submission thread records it while the following draws are processed, and
    // less is left to record when the frame is presented.
    uint32_t split_draws = REXCVAR_GET(vulkan_threaded_submission_split_draws);
@@ -559,7 +548,7 @@ index 2b4487da..8fbfa38c 100644
      EndSubmission(false);
    }
  
-@@ -5276,6 +5411,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5276,6 +5400,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
          descriptor_sets_kept = std::min(
              descriptor_sets_kept, uint32_t(SpirvShaderTranslator::kDescriptorSetTexturesPixel));
        }
@@ -573,7 +562,21 @@ index 2b4487da..8fbfa38c 100644
      } else {
        // No or unknown pipeline layout previously bound - all bindings are in an
        // indeterminate state.
-@@ -5498,6 +5640,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5313,6 +5444,13 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+       normalized_depth_control,
+       host_render_targets_used && render_target_cache_->depth_float24_convert_in_pixel_shader(),
+       host_render_targets_used, pixel_shader && pixel_shader->writes_depth(), viewport_info);
++  if (REXCVAR_GET(vulkan_draw_frustum_culling) && !memexport_writes_possible &&
++      !active_occlusion_query_.valid && is_rasterization_done &&
++      prim_type != xenos::PrimitiveType::kRectangleList &&
++      (!viewport_info.xy_extent[0] || !viewport_info.xy_extent[1])) {
++    g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
++    return true;
++  }
+   // Temporal AA: the scene's draws are jittered.
+   TaaJitterNdcOffset(prim_type, false, viewport_info.xy_extent, viewport_info.ndc_offset);
+ 
+@@ -5498,6 +5636,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
    SubmitBarriersAndEnterRenderTargetCacheRenderPass(
        render_target_cache_->last_update_render_pass(),
        render_target_cache_->last_update_framebuffer());
@@ -581,7 +584,7 @@ index 2b4487da..8fbfa38c 100644
  
    // What this draw reads from the shared memory: no upload into it can go
    // before this render pass any more (CanHoistSharedMemoryUpload).
-@@ -5572,6 +5715,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5572,6 +5711,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      PERF_counter_add_batched(REXCVAR_GET(gpu_batch_perf_counters), kDrawCalls, 1);
      PERF_counter_add_batched(REXCVAR_GET(gpu_batch_perf_counters), kVerticesProcessed,
                             primitive_processing_result.host_draw_vertex_count);
@@ -589,7 +592,7 @@ index 2b4487da..8fbfa38c 100644
      deferred_command_buffer_.CmdVkDraw(primitive_processing_result.host_draw_vertex_count, 1, 0, 0);
    } else {
      std::pair<VkBuffer, VkDeviceSize> index_buffer;
-@@ -5607,6 +5751,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5607,6 +5747,7 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      PERF_counter_add_batched(REXCVAR_GET(gpu_batch_perf_counters), kDrawCalls, 1);
      PERF_counter_add_batched(REXCVAR_GET(gpu_batch_perf_counters), kVerticesProcessed,
                             primitive_processing_result.host_draw_vertex_count);
@@ -597,7 +600,7 @@ index 2b4487da..8fbfa38c 100644
      deferred_command_buffer_.CmdVkDrawIndexed(primitive_processing_result.host_draw_vertex_count, 1,
                                                0, 0, 0);
    }
-@@ -6460,6 +6605,10 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
+@@ -6460,6 +6601,10 @@ bool VulkanCommandProcessor::InitializeOcclusionQueryResources() {
    active_occlusion_query_ = {};
    occlusion_query_cursor_ = 0;
    occlusion_query_resources_available_ = false;
@@ -608,7 +611,7 @@ index 2b4487da..8fbfa38c 100644
    occlusion_query_pool_ = VK_NULL_HANDLE;
    occlusion_query_readback_buffer_ = VK_NULL_HANDLE;
    occlusion_query_readback_memory_ = VK_NULL_HANDLE;
-@@ -6510,6 +6659,7 @@ void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
+@@ -6510,6 +6655,7 @@ void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
    active_occlusion_query_ = {};
    occlusion_query_cursor_ = 0;
    occlusion_query_resources_available_ = false;
@@ -616,7 +619,7 @@ index 2b4487da..8fbfa38c 100644
    ClearOcclusionQueryState();
  
    const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
-@@ -6537,7 +6687,136 @@ void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
+@@ -6537,7 +6683,136 @@ void VulkanCommandProcessor::ShutdownOcclusionQueryResources() {
    occlusion_query_readback_memory_size_ = 0;
  }
  
@@ -753,7 +756,7 @@ index 2b4487da..8fbfa38c 100644
    if (occlusion_query_cursor_ >= kMaxOcclusionQueries) {
      occlusion_query_cursor_ = 0;
    }
-@@ -6551,26 +6830,46 @@ bool VulkanCommandProcessor::HostOcclusionQueryBegin() {
+@@ -6551,26 +6826,46 @@ bool VulkanCommandProcessor::HostOcclusionQueryBegin() {
      return false;
    }
    active_occlusion_query_ = {};
@@ -809,7 +812,7 @@ index 2b4487da..8fbfa38c 100644
    return true;
  }
  
-@@ -6579,11 +6878,18 @@ void VulkanCommandProcessor::HostOcclusionQueryAbandon() {
+@@ -6579,11 +6874,18 @@ void VulkanCommandProcessor::HostOcclusionQueryAbandon() {
      return;
    }
    const uint32_t host_index = active_occlusion_query_.host_index;
@@ -831,7 +834,7 @@ index 2b4487da..8fbfa38c 100644
    }
  }
  
-@@ -6594,20 +6900,46 @@ bool VulkanCommandProcessor::HostOcclusionQueryEnd(uint32_t& host_index_out,
+@@ -6594,20 +6896,46 @@ bool VulkanCommandProcessor::HostOcclusionQueryEnd(uint32_t& host_index_out,
        occlusion_query_readback_mapping_ == nullptr) {
      return false;
    }
@@ -882,7 +885,7 @@ index 2b4487da..8fbfa38c 100644
    command_buffer.CmdVkCopyQueryPoolResults(occlusion_query_pool_, host_index, 1,
                                             occlusion_query_readback_buffer_,
                                             sizeof(uint64_t) * host_index, sizeof(uint64_t),
-@@ -6616,7 +6948,7 @@ bool VulkanCommandProcessor::HostOcclusionQueryEnd(uint32_t& host_index_out,
+@@ -6616,7 +6944,7 @@ bool VulkanCommandProcessor::HostOcclusionQueryEnd(uint32_t& host_index_out,
                            sizeof(uint64_t), VK_PIPELINE_STAGE_TRANSFER_BIT,
                            VK_PIPELINE_STAGE_HOST_BIT, VK_ACCESS_TRANSFER_WRITE_BIT,
                            VK_ACCESS_HOST_READ_BIT);
@@ -891,7 +894,7 @@ index 2b4487da..8fbfa38c 100644
    submission_out = GetCurrentSubmission();
    draws_out = draws;
    return true;
-@@ -6656,7 +6988,20 @@ bool VulkanCommandProcessor::HostOcclusionQueryRead(uint32_t host_index, uint64_
+@@ -6656,7 +6984,20 @@ bool VulkanCommandProcessor::HostOcclusionQueryRead(uint32_t host_index, uint64_
    }
  
    const uint64_t* results = reinterpret_cast<const uint64_t*>(occlusion_query_readback_mapping_);
@@ -913,7 +916,7 @@ index 2b4487da..8fbfa38c 100644
    samples_out = NormalizeOcclusionSamples(raw_samples_out);
    return true;
  }
-@@ -7005,6 +7350,10 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -7005,6 +7346,10 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
      current_framebuffer_ = nullptr;
      in_render_pass_ = false;
      hoist_render_pass_ = false;
@@ -924,7 +927,7 @@ index 2b4487da..8fbfa38c 100644
      current_guest_graphics_pipeline_ = VK_NULL_HANDLE;
      current_external_graphics_pipeline_ = VK_NULL_HANDLE;
      current_external_compute_pipeline_ = VK_NULL_HANDLE;
-@@ -7167,15 +7516,17 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+@@ -7167,15 +7512,17 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
    if (submission_open_) {
      assert_false(scratch_buffer_used_);
  
@@ -951,7 +954,7 @@ index 2b4487da..8fbfa38c 100644
      pipeline_cache_->EndSubmission();
  
 diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
-index b5620922..c48f94c5 100644
+index b5620922..de782455 100644
 --- a/src/graphics/vulkan/render_target_cache.cpp
 +++ b/src/graphics/vulkan/render_target_cache.cpp
 @@ -2107,6 +2107,7 @@ bool VulkanRenderTargetCache::HdrClearColorTarget(uint32_t key, VkRect2D rect) {
@@ -994,7 +997,20 @@ index b5620922..c48f94c5 100644
      attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
      attachment.stencilLoadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;
      attachment.stencilStoreOp = VK_ATTACHMENT_STORE_OP_DONT_CARE;
-@@ -5728,6 +5733,20 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+@@ -4642,6 +4647,12 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+         }
+       }
+     }
++    // For stencil bit output from a depth source, the depth texture isn't
++    // loaded, so use the stencil directly for the discard check (fixes 0xFF
++    // stencil corruption on mobile GPUs without VK_EXT_shader_stencil_export).
++    if (packed == spv::NoResult && mode.output == TransferOutput::kStencilBit) {
++      packed = source_stencil[0];
++    }
+     switch (mode.output) {
+       case TransferOutput::kColor: {
+         // Unless a special path was taken, unpack the raw 32bpp value into the
+@@ -5728,6 +5739,20 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
        transfer_render_pass_key.color_0_view_format = dest_rt_key.GetColorFormat();
        transfer_render_pass_key.color_rts_use_transfer_formats = 1;
      }
@@ -1015,7 +1031,7 @@ index b5620922..c48f94c5 100644
      VkRenderPass transfer_render_pass = GetHostRenderTargetsRenderPass(transfer_render_pass_key);
      if (transfer_render_pass == VK_NULL_HANDLE) {
        continue;
-@@ -5904,6 +5923,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+@@ -5904,6 +5929,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
                  stencil_clear_rectangle.height_pixels * draw_resolution_scale_y();
              stencil_clear_rect_write_ptr->baseArrayLayer = 0;
              stencil_clear_rect_write_ptr->layerCount = 1;
@@ -1023,7 +1039,7 @@ index b5620922..c48f94c5 100644
              ++stencil_clear_rect_write_ptr;
            }
          }
-@@ -5989,6 +6009,16 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+@@ -5989,6 +6015,16 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
            assert_not_zero(transfer_invocation_rectangle_count);
            for (uint32_t j = 0; j < transfer_invocation_rectangle_count; ++j) {
              const Transfer::Rectangle& transfer_rectangle = transfer_invocation_rectangles[j];
@@ -1040,7 +1056,7 @@ index b5620922..c48f94c5 100644
              float transfer_rectangle_x0 = -1.0f + transfer_rectangle.x_pixels * pixels_to_ndc_x;
              float transfer_rectangle_y0 = -1.0f + transfer_rectangle.y_pixels * pixels_to_ndc_y;
              float transfer_rectangle_x1 =
-@@ -6188,6 +6218,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+@@ -6188,6 +6224,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
      if (resolve_clear_needed) {
        command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
            transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
@@ -1050,7 +1066,7 @@ index b5620922..c48f94c5 100644
        VkClearAttachment resolve_clear_attachment;
        resolve_clear_attachment.colorAttachment = 0;
        std::memset(&resolve_clear_attachment.clearValue, 0,
-@@ -6317,6 +6350,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+@@ -6317,6 +6356,7 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
                        color_resolve_clear_host_value, sizeof(float) * 4);
          }
        }
