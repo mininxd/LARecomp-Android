@@ -31,28 +31,15 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Check out private game executable
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          repository: mininxd/mcla-private-build-input
-          path: android/game
-          ssh-key: ${{ secrets.MCLA_GAME_REPO_KEY }}
-          persist-credentials: false
-
-      - name: Install Android SDK, NDK, and native SDK build dependencies
+      - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |
           set -euo pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$ANDROID_PLATFORM" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION" "cmake;$CMAKE_VERSION"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build clang lld g++-14 libstdc++-14-dev libvulkan-dev libgtk-3-dev libx11-xcb-dev libxss-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev autoconf
+          sudo apt-get install -y --no-install-recommends ninja-build autoconf
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
-
-      - name: Verify private game input
-        run: |
-          test -s android/game/default.xex
-          sha256sum android/game/default.xex
 
       - name: Clone the pinned ReXGlue SDK and apply the Android port
         shell: bash
@@ -75,31 +62,10 @@ jobs:
             rexglue-vulkan-frame-start-sync.patch \
             rexglue-android-bionic-link.patch \
             rexglue-android-driver-selection.patch \
-            rexglue-android-stereo-diagnostic.patch; do
+            rexglue-android-stereo-diagnostic.patch \
+            rexglue-android-numeric-from-chars.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
-
-      - name: Build native ReXGlue code generator
-        shell: bash
-        run: |
-          set -euo pipefail
-          sdk="$RUNNER_TEMP/rexglue-sdk"
-          cmake -S "$sdk" -B "$sdk/out/build/linux-amd64" -G Ninja \
-            -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
-            -DCMAKE_CXX_FLAGS="-stdlib=libstdc++ -mssse3" \
-            -DCMAKE_EXE_LINKER_FLAGS=-stdlib=libstdc++ \
-            -DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libstdc++ \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DREXGLUE_USE_VULKAN=ON \
-            -DREXGLUE_USE_D3D12=OFF \
-            -DREXGLUE_ENABLE_FSR=OFF \
-            -DREXGLUE_ENABLE_TRACY=OFF \
-            -DCMAKE_INSTALL_PREFIX="$sdk/out/install/linux-amd64"
-          cmake --build "$sdk/out/build/linux-amd64" --target rexglue --parallel 2
-
-      - name: Generate game code on the runner
-        run: cd android && "$RUNNER_TEMP/rexglue-sdk/out/linux-amd64/rexglue" codegen mcla_manifest.toml
 
       - name: Build the patched ReXGlue Android runtime
         shell: bash
@@ -111,13 +77,14 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
             -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_CXX_FLAGS="-fexperimental-library" \
             -DREXGLUE_USE_VULKAN=ON \
             -DREXGLUE_USE_D3D12=OFF \
             -DREXGLUE_ENABLE_FSR=OFF \
             -DREXGLUE_ENABLE_TRACY=OFF \
             -DCMAKE_INSTALL_PREFIX="$sdk/out/install/android-arm64"
-          cmake --build "$sdk/out/build/android-arm64" --parallel 2
-          cmake --install "$sdk/out/build/android-arm64"
+          cmake --build "$sdk/out/build/android-arm64" --parallel 4
+          cmake --install "$sdk/out/install/android-arm64"
 
       - name: Compile the recompiled game host for Android
         shell: bash
@@ -128,9 +95,9 @@ jobs:
             -DANDROID_ABI=arm64-v8a \
             -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
             -DCMAKE_BUILD_TYPE=Release \
-            -DREXGLUE_CODEGEN_EXECUTABLE="$RUNNER_TEMP/rexglue-sdk/out/linux-amd64/rexglue" \
+            -DCMAKE_CXX_FLAGS="-fexperimental-library" \
             -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/rexglue-sdk/out/install/android-arm64"
-          cmake --build out/build/android-arm64 --target mcla --parallel 2
+          cmake --build out/build/android-arm64 --target mcla --parallel 4
 
       - name: Package, sign, and verify APK
         env:
@@ -138,21 +105,10 @@ jobs:
           MCLA_SIGNING_PASSWORD: ${{ secrets.MCLA_SIGNING_PASSWORD }}
         run: scripts/package_android_apk.sh
 
-      - name: Encrypt APK for private delivery
-        env:
-          MCLA_ARTIFACT_KEY: ${{ secrets.MCLA_ARTIFACT_KEY }}
-        run: |
-          set -euo pipefail
-          test -n "$MCLA_ARTIFACT_KEY"
-          gpg --batch --yes --pinentry-mode loopback --passphrase "$MCLA_ARTIFACT_KEY" \
-            --symmetric --cipher-algo AES256 --output MCLA-arm64.apk.gpg MCLA-arm64.apk
-          sha256sum MCLA-arm64.apk.gpg
-          rm MCLA-arm64.apk
-
-      - name: Upload encrypted APK artifact
+      - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: MCLA-Android-arm64-encrypted
-          path: MCLA-arm64.apk.gpg
+          name: MCLA-arm64
+          path: MCLA-arm64.apk
           if-no-files-found: error
           retention-days: 14

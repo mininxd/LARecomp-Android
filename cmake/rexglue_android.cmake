@@ -72,6 +72,14 @@ function(rexglue_apply_recomp_settings target_name pch_header)
     target_compile_options(${target_name} PRIVATE ${REXGLUE_RECOMP_OPTIONS})
 endfunction()
 
+# Run codegen only when explicitly requested (or when generated sources are absent).
+set(_rexglue_need_codegen ON)
+if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES AND
+   (NOT EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/game/default.xex" OR
+    (NOT REXGLUE_CODEGEN_EXECUTABLE AND NOT TARGET rex::rexglue)))
+    set(_rexglue_need_codegen OFF)
+endif()
+
 # Configure a rexglue target with SDK libraries and platform settings.
 # Call after add_executable() in your CMakeLists.txt.
 # Usage: rexglue_setup_target(<target> [GPU_PLUGINS xenos])
@@ -88,12 +96,16 @@ macro(rexglue_setup_target target_name)
         rexglue_apply_target_settings(${target_name}_recomp)
         rexglue_apply_recomp_settings(${target_name}_recomp
             "${REXGLUE_ENTRYPOINT_INCLUDE_DIR}/mcla_pch.h")
-        add_dependencies(${target_name}_recomp mcla_codegen)
+        if(_rexglue_need_codegen)
+            add_dependencies(${target_name}_recomp mcla_codegen)
+        endif()
         target_link_libraries(${target_name} PRIVATE
             ${target_name}_recomp)
     endif()
     # Also on the host, so a tree that has never run codegen still generates it.
-    add_dependencies(${target_name} mcla_codegen)
+    if(_rexglue_need_codegen)
+        add_dependencies(${target_name} mcla_codegen)
+    endif()
     target_include_directories(${target_name} PRIVATE
         ${CMAKE_CURRENT_SOURCE_DIR}
         ${CMAKE_CURRENT_SOURCE_DIR}/src
@@ -108,31 +120,30 @@ macro(rexglue_setup_target target_name)
     rexglue_configure_target(${target_name} ${ARGN})
 endmacro()
 
-# Codegen runs as part of the build, re-running only when an input in codegen.d
-# changes. Build it alone with 'cmake --build . --target mcla_codegen'.
-# Listing the sources as outputs orders any target that compiles them after
-# codegen, including one a project assembles itself rather than taking the
-# library rexglue_setup_target() builds. The stamp comes first: the DEPFILE
-# names it.
+# Codegen runs as part of the build only when needed (e.g. local regeneration
+# with game/default.xex present). Pre-generated C++ in android/generated/default/
+# builds directly without requiring game assets or the host codegen binary.
 set(REXGLUE_CODEGEN_EXECUTABLE "" CACHE FILEPATH
     "Native ReXGlue code generator used while cross-compiling the Android app")
-if(REXGLUE_CODEGEN_EXECUTABLE)
-    set(_rexglue_codegen_command "${REXGLUE_CODEGEN_EXECUTABLE}")
-else()
-    set(_rexglue_codegen_command "$<TARGET_FILE:rex::rexglue>")
-endif()
+if(_rexglue_need_codegen)
+    if(REXGLUE_CODEGEN_EXECUTABLE)
+        set(_rexglue_codegen_command "${REXGLUE_CODEGEN_EXECUTABLE}")
+    else()
+        set(_rexglue_codegen_command "$<TARGET_FILE:rex::rexglue>")
+    endif()
 
-add_custom_command(
-    OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
-           ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
-    COMMAND ${_rexglue_codegen_command} codegen ${CMAKE_CURRENT_SOURCE_DIR}/mcla_manifest.toml
-    DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.d"
-    WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
-    COMMENT "Generating recompiled code for mcla"
-    VERBATIM
-)
-add_custom_target(mcla_codegen
-    DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp")
+    add_custom_command(
+        OUTPUT "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp"
+               ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES}
+        COMMAND ${_rexglue_codegen_command} codegen ${CMAKE_CURRENT_SOURCE_DIR}/mcla_manifest.toml
+        DEPFILE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.d"
+        WORKING_DIRECTORY ${CMAKE_CURRENT_SOURCE_DIR}
+        COMMENT "Generating recompiled code for mcla"
+        VERBATIM
+    )
+    add_custom_target(mcla_codegen
+        DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/codegen.build.stamp")
+endif()
 
 # Include DLL module shared library targets if codegen has generated them
 if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/dll_targets.cmake")

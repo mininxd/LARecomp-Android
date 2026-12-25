@@ -39,6 +39,9 @@ clean checkout:
     requesting separate `pthread` or `rt` libraries: Bionic provides those
     functions in libc, and the NDK does not ship those two libraries. No
     change to the observed gameplay behavior is intended.
+12. `rexglue-android-numeric-from-chars.patch` — use `portable_float_from_chars`
+    on Android (`REX_PLATFORM_ANDROID`) and `libc++` where floating-point
+    `std::from_chars` is unavailable.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

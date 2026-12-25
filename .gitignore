@@ -3,7 +3,13 @@ out/
 build/
 bin/
 obj/
-generated/
+/generated/
+/android/game/
+android/generated/default/codegen.d
+android/generated/default/codegen.stamp
+android/generated/default/codegen.build.stamp
+android/generated/default/codegen.partition.json
+android/generated/rexglue.cmake
 generated_xeo3/
 race_line_twin_gen.h
 # tools/ is local scratch work, except the repository backup script,
