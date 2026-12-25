@@ -37,7 +37,10 @@ with zipfile.ZipFile(apk,'a',compression=zipfile.ZIP_DEFLATED,compresslevel=6) a
  for lib in sorted(libs.glob('*.so')):z.write(lib,'lib/arm64-v8a/'+lib.name,compress_type=zipfile.ZIP_STORED)
 PYPACK
 "$build_tools/zipalign" -P 16 -f 4 "$out/base.apk" "$out/aligned.apk"
-key="$root/android/release.jks"
-"$build_tools/apksigner" sign --ks "$key" --ks-pass pass:mcla-release-2026 --key-pass pass:mcla-release-2026 --ks-key-alias mcla --out "$root/MCLA-arm64.apk" "$out/aligned.apk"
+key="$RUNNER_TEMP/mcla-signing.jks"
+test -n "${MCLA_SIGNING_KEYSTORE:-}"
+test -n "${MCLA_SIGNING_PASSWORD:-}"
+printf '%s' "$MCLA_SIGNING_KEYSTORE" | base64 --decode > "$key"
+"$build_tools/apksigner" sign --ks "$key" --ks-pass "pass:$MCLA_SIGNING_PASSWORD" --key-pass "pass:$MCLA_SIGNING_PASSWORD" --ks-key-alias mininxd --out "$root/MCLA-arm64.apk" "$out/aligned.apk"
 "$build_tools/apksigner" verify --verbose "$root/MCLA-arm64.apk"
 "$build_tools/zipalign" -c -P 16 4 "$root/MCLA-arm64.apk"

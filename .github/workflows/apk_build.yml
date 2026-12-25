@@ -85,7 +85,7 @@ jobs:
           sdk="$RUNNER_TEMP/rexglue-sdk"
           cmake -S "$sdk" -B "$sdk/out/build/linux-amd64" -G Ninja \
             -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_COMPILER=g++-13 \
             -DCMAKE_CXX_FLAGS=-mssse3 \
             -DCMAKE_BUILD_TYPE=Release \
             -DREXGLUE_USE_VULKAN=ON \
@@ -130,6 +130,9 @@ jobs:
           cmake --build out/build/android-arm64 --target mcla --parallel 2
 
       - name: Package, sign, and verify APK
+        env:
+          MCLA_SIGNING_KEYSTORE: ${{ secrets.MCLA_SIGNING_KEYSTORE }}
+          MCLA_SIGNING_PASSWORD: ${{ secrets.MCLA_SIGNING_PASSWORD }}
         run: scripts/package_android_apk.sh
 
       - name: Encrypt APK for private delivery
