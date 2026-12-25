@@ -1147,6 +1147,17 @@ void MclaApp::ApplyPcDefaults() {
       {"gpu_allow_invalid_fetch_constants", "true"},
       {"mcla_foliage_shadows", "false"},
       {"mcla_fullscreen_blur", "false"},
+      // Mobile gameplay performance defaults (Items 5, 7, 8):
+      // - Avoid CPU yield-spinning in command-ring waits.
+      // - Disable real-time shadows on Mali TBDR (largest single pass saving; toggleable in menu).
+      // - Schedule far shadows every 2nd frame if shadows are enabled, and trim city/traffic LODs.
+      {"mcla_poll_wait", "true"},
+      {"mcla_shadows", "false"},
+      {"mcla_far_shadow_interval", "2"},
+      {"mcla_city_lod", "0.75"},
+      {"mcla_traffic_lod", "0.75"},
+      {"mcla_pedestrians", "0.5"},
+      {"mcla_parked_cars", "0.5"},
 #else
       {"render_target_trim_seconds", "60"},
       {"gpu_memory_pressure_percent", "90"},

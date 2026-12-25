@@ -37,6 +37,10 @@ set(MCLA_SOURCES
     src/shader_storage_files.cpp
     src/dev_pad.cpp
     src/android_log.cpp
+    src/lzx_native.cpp
+    src/inflate_fast.cpp
+    src/job_workers.cpp
+    src/freed_textures.cpp
 )
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

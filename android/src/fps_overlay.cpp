@@ -29,6 +29,8 @@ REXCVAR_DEFINE_BOOL(mcla_fps_overlay, true, "MCLA",
                     "Show mc3dr-style top-right FPS, frame time, CPU and GPU overlay");
 REXCVAR_DEFINE_BOOL(mcla_fps_log, true, "MCLA",
                     "Log host-present FPS and interval percentiles every five seconds");
+REXCVAR_DEFINE_BOOL(mcla_fps_continuous_ui, false, "MCLA",
+                    "Repaint UI at display refresh even between guest frames (off saves mobile GPU present overhead)");
 
 namespace mcla {
 namespace {
@@ -183,7 +185,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
   explicit FpsOverlayDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
 
   bool RepaintsContinuously() const override {
-    return REXCVAR_GET(mcla_fps_overlay) || REXCVAR_GET(mcla_fps_log);
+    return REXCVAR_GET(mcla_fps_continuous_ui);
   }
 
  protected:

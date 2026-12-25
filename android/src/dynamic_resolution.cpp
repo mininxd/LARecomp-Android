@@ -49,7 +49,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 
 constexpr auto kWindow = std::chrono::milliseconds(1500);
-constexpr auto kHitch = std::chrono::milliseconds(300);
+constexpr auto kHitch = std::chrono::milliseconds(4000);
 constexpr auto kSettle = std::chrono::milliseconds(700);
 constexpr auto kCeilingFor = std::chrono::seconds(25);
 constexpr auto kRaiseFailWindow = std::chrono::seconds(8);
