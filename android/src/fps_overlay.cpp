@@ -5,6 +5,7 @@
 #include "android_log.h"
 #include "dynamic_resolution.h"
 #include "fps_counter.h"
+#include "vulkan_perf_counters.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -34,6 +35,12 @@ REXCVAR_DEFINE_BOOL(mcla_fps_continuous_ui, false, "MCLA",
 
 namespace mcla {
 namespace {
+
+#ifdef __ANDROID__
+uint64_t CounterDelta(uint64_t current, uint64_t previous) {
+  return current >= previous ? current - previous : current;
+}
+#endif
 
 class PerfTelemetry {
  public:
@@ -229,14 +236,45 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
 
       if (logging && now - logged_ >= std::chrono::seconds(5)) {
         logged_ = now;
+        VulkanPerformanceCounters counters;
+        graphics->GetPerformanceCounters(counters);
+        const VulkanPerformanceCounters delta{
+            CounterDelta(counters.pipeline_waits, last_counters_.pipeline_waits),
+            CounterDelta(counters.pipeline_wait_us, last_counters_.pipeline_wait_us),
+            CounterDelta(counters.submission_thread_waits,
+                         last_counters_.submission_thread_waits),
+            CounterDelta(counters.submission_thread_wait_us,
+                         last_counters_.submission_thread_wait_us),
+            CounterDelta(counters.submissions, last_counters_.submissions),
+            CounterDelta(counters.submit_us, last_counters_.submit_us),
+            CounterDelta(counters.fence_waits, last_counters_.fence_waits),
+            CounterDelta(counters.fence_wait_us, last_counters_.fence_wait_us),
+            CounterDelta(counters.draws, last_counters_.draws),
+            CounterDelta(counters.host_draws, last_counters_.host_draws)};
+        last_counters_ = counters;
         REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
                     "{} samples, not display scanout", fps_, p50_, p95_, times.size());
+        REXLOG_INFO(
+            "Vulkan telemetry (5s): pipeline waits={} ({} us), submission handoff waits={} ({} us), "
+            "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={}",
+            delta.pipeline_waits, delta.pipeline_wait_us, delta.submission_thread_waits,
+            delta.submission_thread_wait_us, delta.fence_waits, delta.fence_wait_us,
+            delta.submissions, delta.submit_us, delta.draws, delta.host_draws);
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%%",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
-            cpu_pct_, gpu_pct_);
+            cpu_pct_, gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
+            static_cast<unsigned long long>(delta.pipeline_waits),
+            static_cast<unsigned long long>(delta.submission_thread_wait_us),
+            static_cast<unsigned long long>(delta.submission_thread_waits),
+            static_cast<unsigned long long>(delta.fence_wait_us),
+            static_cast<unsigned long long>(delta.fence_waits),
+            static_cast<unsigned long long>(delta.submissions),
+            static_cast<unsigned long long>(delta.submit_us),
+            static_cast<unsigned long long>(delta.draws),
+            static_cast<unsigned long long>(delta.host_draws));
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error
@@ -294,6 +332,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
   double fps_ = 0, p50_ = 0, p95_ = 0;
   float cpu_pct_ = 0.0f, gpu_pct_ = 0.0f;
   bool last_perf_error_ = false;
+  VulkanPerformanceCounters last_counters_{};
   PerfTelemetry perf_{};
 };
 
