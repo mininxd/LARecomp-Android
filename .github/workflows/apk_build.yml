@@ -21,7 +21,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 360
     env:
-      ANDROID_NDK_VERSION: 30.0.16248370
+      ANDROID_NDK_VERSION: 28.2.13676358
+      CMAKE_VERSION: 3.31.6
       ANDROID_PLATFORM: android-35
       SDK_COMMIT: f5337cdc947ff6d4c4196737e2c807a48f2a1fc2
     steps:
@@ -43,7 +44,7 @@ jobs:
         run: |
           set -euo pipefail
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
-          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$ANDROID_PLATFORM" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION"
+          "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$ANDROID_PLATFORM" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION" "cmake;$CMAKE_VERSION"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends ninja-build clang lld g++-14 libstdc++-14-dev libvulkan-dev libgtk-3-dev libx11-xcb-dev libxss-dev libwayland-dev libwayland-bin wayland-protocols libxkbcommon-dev libdecor-0-dev libasound2-dev libpulse-dev libpipewire-0.3-dev autoconf
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
@@ -85,8 +86,10 @@ jobs:
           sdk="$RUNNER_TEMP/rexglue-sdk"
           cmake -S "$sdk" -B "$sdk/out/build/linux-amd64" -G Ninja \
             -DCMAKE_C_COMPILER=clang \
-            -DCMAKE_CXX_COMPILER=g++-14 \
-            -DCMAKE_CXX_FLAGS=-mssse3 \
+            -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_CXX_FLAGS="-stdlib=libstdc++ -mssse3" \
+            -DCMAKE_EXE_LINKER_FLAGS=-stdlib=libstdc++ \
+            -DCMAKE_SHARED_LINKER_FLAGS=-stdlib=libstdc++ \
             -DCMAKE_BUILD_TYPE=Release \
             -DREXGLUE_USE_VULKAN=ON \
             -DREXGLUE_USE_D3D12=OFF \
