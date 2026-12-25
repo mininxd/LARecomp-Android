@@ -1,3 +1,4 @@
+import java.security.KeyStore
 import java.util.Base64
 
 plugins {
@@ -37,18 +38,35 @@ tasks.register("stageSdkLibs") {
 
 preBuild.dependsOn "stageSdkLibs"
 
-def signingPassword = (System.getenv("MCLA_SIGNING_PASSWORD")
+def tryLoadKeystore = { File ksFile, String pass ->
+    if (ksFile == null || !ksFile.isFile() || !pass) return null
+    try {
+        def ks = KeyStore.getInstance(ksFile, pass.toCharArray())
+        def aliases = ks.aliases()
+        if (aliases.hasMoreElements()) {
+            return [file: ksFile, password: pass, alias: aliases.nextElement()]
+        }
+    } catch (Exception ignored) {
+    }
+    return null
+}
+
+def secretPass = (System.getenv("MCLA_SIGNING_PASSWORD")
         ?: project.findProperty("signingPassword")?.toString()
-        ?: "")
-def signingKeystoreB64 = System.getenv("MCLA_SIGNING_KEYSTORE") ?: ""
-File resolvedKeystore = null
-if (signingKeystoreB64) {
+        ?: "").trim()
+def secretKeystoreB64 = (System.getenv("MCLA_SIGNING_KEYSTORE") ?: "").trim()
+def resolvedSigning = null
+
+if (secretKeystoreB64 && secretPass) {
     def decodedKeystore = layout.buildDirectory.file("signing/mcla-release.jks").get().asFile
     decodedKeystore.parentFile.mkdirs()
-    decodedKeystore.bytes = Base64.mimeDecoder.decode(signingKeystoreB64.trim())
-    resolvedKeystore = decodedKeystore
-} else if (file("../release.jks").exists()) {
-    resolvedKeystore = file("../release.jks")
+    decodedKeystore.bytes = Base64.mimeDecoder.decode(secretKeystoreB64)
+    resolvedSigning = tryLoadKeystore(decodedKeystore, secretPass)
+}
+if (resolvedSigning == null && file("../release.jks").isFile()) {
+    resolvedSigning = tryLoadKeystore(file("../release.jks"), secretPass ?: "mcla-release-2026")
+            ?: tryLoadKeystore(file("../release.jks"), "mcla-release-2026")
+            ?: tryLoadKeystore(file("../release.jks"), "mininxd")
 }
 
 android {
@@ -83,12 +101,12 @@ android {
     }
 
     signingConfigs {
-        if (resolvedKeystore != null && signingPassword) {
+        if (resolvedSigning != null) {
             release {
-                storeFile resolvedKeystore
-                storePassword signingPassword
-                keyAlias "mininxd"
-                keyPassword signingPassword
+                storeFile resolvedSigning.file
+                storePassword resolvedSigning.password
+                keyAlias resolvedSigning.alias
+                keyPassword resolvedSigning.password
             }
         }
     }
@@ -96,9 +114,7 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig((resolvedKeystore != null && signingPassword)
-                    ? signingConfigs.release
-                    : signingConfigs.debug)
+            signingConfig(resolvedSigning != null ? signingConfigs.release : signingConfigs.debug)
         }
         debug {
             externalNativeBuild {
