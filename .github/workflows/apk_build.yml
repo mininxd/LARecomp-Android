@@ -84,7 +84,7 @@ jobs:
             -DREXGLUE_ENABLE_TRACY=OFF \
             -DCMAKE_INSTALL_PREFIX="$sdk/out/install/android-arm64"
           cmake --build "$sdk/out/build/android-arm64" --parallel 4
-          cmake --install "$sdk/out/install/android-arm64"
+          cmake --install "$sdk/out/build/android-arm64"
 
       - name: Compile the recompiled game host for Android
         shell: bash
