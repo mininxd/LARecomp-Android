@@ -145,6 +145,13 @@ identity_db.txt.tmp
 docs/
 !src/settings/generated/
 
-# Android APKs are delivered as encrypted GitHub Actions artifacts.
+# Android Gradle & CMake build outputs
+android/.gradle/
+android/.cxx/
+android/build/
+android/app/build/
+android/local.properties
+
+# Android APKs are delivered as GitHub Actions artifacts.
 MCLA-arm64.apk
 MCLA-arm64.apk.gpg

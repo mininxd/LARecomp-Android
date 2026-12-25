@@ -1,0 +1,143 @@
+import java.util.Base64
+
+plugins {
+    id "com.android.application"
+}
+
+def rexSdkDirPath = (project.findProperty("REXSDK_DIR")?.toString()
+        ?: System.getenv("REXSDK_DIR")
+        ?: "")
+def rexSdkInstallDirPath = (project.findProperty("REXSDK_INSTALL_DIR")?.toString()
+        ?: System.getenv("REXSDK_INSTALL_DIR")
+        ?: "")
+
+def stagedJniDir = layout.buildDirectory.dir("rexsdk-jniLibs")
+
+tasks.register("stageSdkLibs") {
+    outputs.dir(stagedJniDir)
+    doLast {
+        if (!rexSdkInstallDirPath) {
+            throw new GradleException("REXSDK_INSTALL_DIR must be set to the installed ReXGlue Android SDK prefix")
+        }
+        def srcLibDir = new File(rexSdkInstallDirPath, "lib")
+        def dstAbiDir = new File(stagedJniDir.get().asFile, "arm64-v8a")
+        dstAbiDir.mkdirs()
+        ["libSDL3.so", "librexruntime.so", "librexgpu-xenos.so"].each { name ->
+            def src = new File(srcLibDir, name)
+            if (!src.isFile()) {
+                throw new GradleException("Missing ReXGlue runtime library: ${src.absolutePath}")
+            }
+            copy {
+                from src
+                into dstAbiDir
+            }
+        }
+    }
+}
+
+preBuild.dependsOn "stageSdkLibs"
+
+def signingPassword = (System.getenv("MCLA_SIGNING_PASSWORD")
+        ?: project.findProperty("signingPassword")?.toString()
+        ?: "")
+def signingKeystoreB64 = System.getenv("MCLA_SIGNING_KEYSTORE") ?: ""
+File resolvedKeystore = null
+if (signingKeystoreB64) {
+    def decodedKeystore = new File(buildDir, "signing/mcla-release.jks")
+    decodedKeystore.parentFile.mkdirs()
+    decodedKeystore.bytes = Base64.mimeDecoder.decode(signingKeystoreB64.trim())
+    resolvedKeystore = decodedKeystore
+} else if (file("../release.jks").exists()) {
+    resolvedKeystore = file("../release.jks")
+}
+
+android {
+    namespace "io.github.mininxd.mclarecomp"
+    compileSdk 35
+    ndkVersion "28.2.13676358"
+
+    defaultConfig {
+        applicationId "io.github.mininxd.mclarecomp"
+        minSdk 29
+        targetSdk 35
+        def appVersionName = project.hasProperty("versionName") ? project.versionName.toString() : "0.1.1"
+        versionCode project.hasProperty("versionCode") ? project.versionCode.toString().toInteger() : 1
+        versionName appVersionName
+
+        ndk {
+            abiFilters "arm64-v8a"
+        }
+
+        externalNativeBuild {
+            cmake {
+                arguments(
+                    "-DANDROID_STL=c++_shared",
+                    "-DCMAKE_CXX_FLAGS=-fexperimental-library",
+                    "-DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH",
+                    "-Drexglue_DIR=${rexSdkInstallDirPath}/lib/cmake/rexglue",
+                    "-DCMAKE_PREFIX_PATH=${rexSdkInstallDirPath}"
+                )
+                targets "mcla"
+            }
+        }
+    }
+
+    signingConfigs {
+        if (resolvedKeystore != null && signingPassword) {
+            release {
+                storeFile resolvedKeystore
+                storePassword signingPassword
+                keyAlias "mininxd"
+                keyPassword signingPassword
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig (resolvedKeystore != null && signingPassword)
+                    ? signingConfigs.release
+                    : signingConfigs.debug
+        }
+        debug {
+            externalNativeBuild {
+                cmake {
+                    arguments "-DCMAKE_BUILD_TYPE=Release"
+                }
+            }
+        }
+    }
+
+    externalNativeBuild {
+        cmake {
+            path "../CMakeLists.txt"
+            version "3.31.6"
+        }
+    }
+
+    sourceSets {
+        main {
+            jniLibs.srcDirs += stagedJniDir
+            if (rexSdkDirPath) {
+                java.srcDirs += new File(rexSdkDirPath, "thirdparty/sdl3/android-project/app/src/main/java")
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    lint {
+        checkReleaseBuilds false
+        abortOnError false
+    }
+
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+        }
+    }
+}

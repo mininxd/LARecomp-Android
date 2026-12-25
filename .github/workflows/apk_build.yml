@@ -31,6 +31,17 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Set up Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+          cache: gradle
+          cache-dependency-path: |
+            android/gradle/wrapper/gradle-wrapper.properties
+            android/*.gradle*
+            android/app/*.gradle*
+
       - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |
@@ -86,24 +97,27 @@ jobs:
           cmake --build "$sdk/out/build/android-arm64" --parallel 4
           cmake --install "$sdk/out/build/android-arm64"
 
-      - name: Compile the recompiled game host for Android
-        shell: bash
-        run: |
-          set -euo pipefail
-          cmake -S android -B out/build/android-arm64 -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
-            -DANDROID_ABI=arm64-v8a \
-            -DANDROID_PLATFORM="$ANDROID_PLATFORM" \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DCMAKE_CXX_FLAGS="-fexperimental-library" \
-            -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/rexglue-sdk/out/install/android-arm64"
-          cmake --build out/build/android-arm64 --target mcla --parallel 4
-
-      - name: Package, sign, and verify APK
+      - name: Build Release APK with Gradle
         env:
+          REXSDK_DIR: ${{ runner.temp }}/rexglue-sdk
+          REXSDK_INSTALL_DIR: ${{ runner.temp }}/rexglue-sdk/out/install/android-arm64
           MCLA_SIGNING_KEYSTORE: ${{ secrets.MCLA_SIGNING_KEYSTORE }}
           MCLA_SIGNING_PASSWORD: ${{ secrets.MCLA_SIGNING_PASSWORD }}
-        run: scripts/package_android_apk.sh
+        run: |
+          set -euo pipefail
+          cd android
+          chmod +x gradlew
+          ./gradlew assembleRelease --no-daemon \
+            -PversionCode="${{ github.run_number }}" \
+            -PversionName="0.1.${{ github.run_number }}"
+          cp app/build/outputs/apk/release/app-release.apk ../MCLA-arm64.apk
+
+      - name: Verify APK alignment and signature
+        run: |
+          set -euo pipefail
+          build_tools="$ANDROID_HOME/build-tools/35.0.1"
+          "$build_tools/apksigner" verify --verbose MCLA-arm64.apk
+          "$build_tools/zipalign" -c -P 16 4 MCLA-arm64.apk
 
       - name: Upload APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
