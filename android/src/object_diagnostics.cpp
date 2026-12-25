@@ -164,11 +164,11 @@ void OnTextureDestroyed(uint32_t texture) {
 
 extern "C" REX_FUNC(sub_821BD618) {
   rex::memory::Memory* mem = nullptr;
-  const uint8_t* base = GuestBase(&mem);
-  const std::string fmt = ReadAscii(base, mem, ctx.r3.u32, 256);
-  const std::string a1 = ReadAscii(base, mem, ctx.r4.u32, 160);
-  const std::string a2 = ReadAscii(base, mem, ctx.r5.u32, 160);
-  const std::string a3 = ReadAscii(base, mem, ctx.r6.u32, 160);
+  const uint8_t* cur_base = GuestBase(&mem);
+  const std::string fmt = ReadAscii(cur_base, mem, ctx.r3.u32, 256);
+  const std::string a1 = ReadAscii(cur_base, mem, ctx.r4.u32, 160);
+  const std::string a2 = ReadAscii(cur_base, mem, ctx.r5.u32, 160);
+  const std::string a3 = ReadAscii(cur_base, mem, ctx.r6.u32, 160);
   mcla::logx::WriteObject(
       mcla::logx::ObjSeverity::Danger, "FATAL",
       "RAGE fatal: '%s' args=['%s', '%s', '%s'] (r4=0x%08X r5=0x%08X r6=0x%08X)",
@@ -185,12 +185,12 @@ extern "C" REX_FUNC(sub_821BD618) {
 
 extern "C" REX_FUNC(sub_821D2378) {
   rex::memory::Memory* mem = nullptr;
-  const uint8_t* base = GuestBase(&mem);
+  const uint8_t* cur_base = GuestBase(&mem);
   const uint32_t desc = ctx.r3.u32;
-  const std::string msg = ReadAscii(base, mem, ctx.r4.u32, 128);
+  const std::string msg = ReadAscii(cur_base, mem, ctx.r4.u32, 128);
   std::string res_name;
-  if (IsReadable(base, mem, desc + 8u, 4)) {
-    res_name = ReadAscii(base, mem, ReadBe32(base, desc + 8u), 128);
+  if (IsReadable(cur_base, mem, desc + 8u, 4)) {
+    res_name = ReadAscii(cur_base, mem, ReadBe32(cur_base, desc + 8u), 128);
   }
   mcla::logx::WriteObject(mcla::logx::ObjSeverity::Danger, "ASSET",
                           "datResource fixup failed: resource='%s' msg='%s' bad_addr=0x%08X",
