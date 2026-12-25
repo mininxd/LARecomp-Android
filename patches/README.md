@@ -66,6 +66,10 @@ clean checkout:
 17. `rexglue-android-fast-io.patch` — add `POSIX_FADV_WILLNEED` header readahead
     and a 16x64 KiB read-only block cache in `PosixFileHandle` to cut Android FUSE
     syscall overhead on `.rpf` archive reads.
+18. `rexglue-vulkan-rt-7e3-clamp.patch` — clamp `k_2_10_10_10_FLOAT` (7e3) Host
+    Render Target shader writes to finite `[0, 31.875]` (`NaN/Inf/neg -> 0`) on
+    non-FSI Vulkan devices, and gate fragment FP16 `RelaxedPrecision` behind
+    `vulkan_mobile_fp16_spirv` (default `false`) to stop HDR white blowouts.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

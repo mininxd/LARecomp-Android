@@ -1145,6 +1145,9 @@ void MclaApp::ApplyPcDefaults() {
       {"vulkan_startup_pipeline_warm_budget_ms", "1200"},
       {"store_shaders", "true"},
       {"gpu_allow_invalid_fetch_constants", "true"},
+      {"vulkan_mobile_spirv_opt", "true"},
+      {"vulkan_mobile_fp16_spirv", "false"},
+      {"vulkan_clamp_7e3_outputs", "true"},
       {"mcla_foliage_shadows", "false"},
       {"mcla_fullscreen_blur", "false"},
       // Mobile gameplay performance defaults (Items 5, 7, 8):

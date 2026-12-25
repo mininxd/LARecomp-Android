@@ -1,0 +1,119 @@
+diff --git a/src/graphics/pipeline/shader/spirv_translator_rb.cpp b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
+index 340815f6..b88a105a 100644
+--- a/src/graphics/pipeline/shader/spirv_translator_rb.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
+@@ -1399,6 +1399,41 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
+           builder_->getBuildPoint()->addInstruction(std::move(color_rgba_shuffle_op));
+         }
+ 
++        // Emulate Xenos 7e3 (k_2_10_10_10_FLOAT) finite non-negative range [0, 31.875] on Host
++        // Render Targets (R16G16B16A16_SFLOAT) so NaN, negative, or +Inf values never persist into
++        // additive lighting or bloom/tonemap passes.
++        {
++          id_vector_temp_.clear();
++          id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantEdramRTFormatFlags));
++          id_vector_temp_.push_back(builder_->makeIntConstant(int32_t(color_target_index)));
++          spv::Id rt_clamp_7e3 = builder_->createBinOp(
++              spv::OpINotEqual, type_bool_,
++              builder_->createLoad(
++                  builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
++                                              id_vector_temp_),
++                  spv::NoPrecision),
++              const_uint_0_);
++          SpirvBuilder::IfBuilder if_7e3(rt_clamp_7e3, spv::SelectionControlDontFlattenMask,
++                                         *builder_);
++          id_vector_temp_.clear();
++          spv::Id const_float_31_875 = builder_->makeFloatConstant(31.875f);
++          id_vector_temp_.push_back(const_float_31_875);
++          id_vector_temp_.push_back(const_float_31_875);
++          id_vector_temp_.push_back(const_float_31_875);
++          id_vector_temp_.push_back(const_float_1_);
++          spv::Id const_float4_7e3_max =
++              builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
++          spv::Id is_positive =
++              builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool4_, color, const_float4_0_);
++          spv::Id clamped_high = builder_->createBinBuiltinCall(
++              type_float4_, ext_inst_glsl_std_450_, GLSLstd450NMin, color, const_float4_7e3_max);
++          spv::Id color_clamped_7e3 = builder_->createTriOp(spv::OpSelect, type_float4_,
++                                                            is_positive, clamped_high,
++                                                            const_float4_0_);
++          if_7e3.makeEndIf();
++          color = if_7e3.createMergePhi(color_clamped_7e3, color);
++        }
++
+         builder_->createStore(color, color_variable);
+       }
+     }
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 3b4460a2..44fddc17 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -124,6 +124,10 @@ REXCVAR_DEFINE_BOOL(vulkan_sync_after_primary_buffer_end, false, "GPU/Vulkan",
+ 
+ REXCVAR_DECLARE(bool, gpu_batch_perf_counters);
+ REXCVAR_DECLARE(uint32_t, vulkan_occlusion_query_pipeline_wait_ms);
++REXCVAR_DEFINE_BOOL(
++    vulkan_clamp_7e3_outputs, true, "GPU/Vulkan",
++    "Clamp Host Render Target writes to 7e3 (k_2_10_10_10_FLOAT) range [0, 31.875] and "
++    "sanitize NaN/Inf to match Xbox 360 EDRAM hardware");
+ 
+ namespace rex::graphics::vulkan {
+ 
+@@ -7905,6 +7909,16 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+             std::memcmp(system_constants_.edram_rt_clamp[i], rt_clamp[i], 4 * sizeof(float)) != 0;
+         std::memcpy(system_constants_.edram_rt_clamp[i], rt_clamp[i], 4 * sizeof(float));
+       }
++    } else {
++      uint32_t rt_flags =
++          (REXCVAR_GET(vulkan_clamp_7e3_outputs) &&
++           (color_info.color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
++            color_info.color_format ==
++                xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16))
++              ? 1u
++              : 0u;
++      dirty |= system_constants_.edram_rt_format_flags[i] != rt_flags;
++      system_constants_.edram_rt_format_flags[i] = rt_flags;
+     }
+   }
+ 
+diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
+index d9f9a8bd..3b274c61 100644
+--- a/src/graphics/vulkan/shader.cpp
++++ b/src/graphics/vulkan/shader.cpp
+@@ -14,6 +14,7 @@
+ #include <vector>
+ 
+ #include <rex/assert.h>
++#include <rex/cvar.h>
+ #include <rex/graphics/vulkan/shader.h>
+ #include <rex/logging.h>
+ #include <rex/platform.h>
+@@ -21,6 +22,13 @@
+ 
+ #include "spirv_mobile_opt.h"
+ 
++REXCVAR_DEFINE_BOOL(vulkan_mobile_spirv_opt, true, "GPU/Vulkan",
++                    "Run lossless SPIR-V store/load forwarding on Android shader modules");
++REXCVAR_DEFINE_BOOL(
++    vulkan_mobile_fp16_spirv, false, "GPU/Vulkan",
++    "Experimental: force FP16 RelaxedPrecision ALU in fragment shaders (off avoids HDR Inf/NaN "
++    "white blowouts on Mali)");
++
+ namespace rex::graphics::vulkan {
+ 
+ VulkanShader::VulkanTranslation::~VulkanTranslation() {
+@@ -49,11 +57,13 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+   shader_module_create_info.pCode = reinterpret_cast<const uint32_t*>(translated_binary().data());
+ #if REX_PLATFORM_ANDROID
+   std::vector<uint32_t> optimized_words;
+-  if (translated_binary().size() >= 24 && (translated_binary().size() % sizeof(uint32_t)) == 0) {
++  if (REXCVAR_GET(vulkan_mobile_spirv_opt) && translated_binary().size() >= 24 &&
++      (translated_binary().size() % sizeof(uint32_t)) == 0) {
+     optimized_words.resize(translated_binary().size() / sizeof(uint32_t));
+     std::memcpy(optimized_words.data(), translated_binary().data(), translated_binary().size());
+     const Shader& base_shader = shader();
+     const bool relax_fp16 =
++        REXCVAR_GET(vulkan_mobile_fp16_spirv) &&
+         base_shader.type() == xenos::ShaderType::kPixel &&
+         !base_shader.writes_depth() &&
+         !base_shader.memexport_eM_written();
