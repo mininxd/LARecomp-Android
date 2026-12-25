@@ -1141,26 +1141,23 @@ void MclaApp::ApplyPcDefaults() {
       {"vulkan_occlusion_query_pipeline_wait_ms", "0"},
       {"vulkan_async_skip_incomplete_frames_max_ms", "16"},
       {"async_shader_compilation", "true"},
-      {"vulkan_async_placeholder_pipelines", "true"},
+      {"vulkan_async_placeholder_pipelines", "false"},
       {"vulkan_startup_pipeline_warm_budget_ms", "1200"},
       {"store_shaders", "true"},
       {"gpu_allow_invalid_fetch_constants", "true"},
       {"vulkan_mobile_spirv_opt", "true"},
       {"vulkan_mobile_fp16_spirv", "false"},
       {"vulkan_clamp_7e3_outputs", "true"},
-      {"mcla_foliage_shadows", "false"},
-      {"mcla_fullscreen_blur", "false"},
-      // Mobile gameplay performance defaults (Items 5, 7, 8):
-      // - Avoid CPU yield-spinning in command-ring waits.
-      // - Disable real-time shadows on Mali TBDR (largest single pass saving; toggleable in menu).
-      // - Schedule far shadows every 2nd frame if shadows are enabled, and trim city/traffic LODs.
+      {"mcla_foliage_shadows", "true"},
+      {"mcla_fullscreen_blur", "true"},
+      // Mobile defaults: yield-based wait, full shadows and LODs/density by default (no artificial limits).
       {"mcla_poll_wait", "true"},
-      {"mcla_shadows", "false"},
-      {"mcla_far_shadow_interval", "2"},
-      {"mcla_city_lod", "0.75"},
-      {"mcla_traffic_lod", "0.75"},
-      {"mcla_pedestrians", "0.5"},
-      {"mcla_parked_cars", "0.5"},
+      {"mcla_shadows", "true"},
+      {"mcla_far_shadow_interval", "0"},
+      {"mcla_city_lod", "1.0"},
+      {"mcla_traffic_lod", "1.0"},
+      {"mcla_pedestrians", "1.0"},
+      {"mcla_parked_cars", "1.0"},
 #else
       {"render_target_trim_seconds", "60"},
       {"gpu_memory_pressure_percent", "90"},
@@ -1170,8 +1167,9 @@ void MclaApp::ApplyPcDefaults() {
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
       {"vulkan_pipeline_cache_file", "true"},
-      // Start scene rendering at 50% on mobile TBDR (dynamic resolution can drop down to 25%).
-      {"scene_resolution_percent", "50"},
+      // Full native resolution by default for accurate rendering (dynamic resolution opt-in).
+      {"mcla_dynamic_resolution", "false"},
+      {"scene_resolution_percent", "100"},
       // Keep the guest video mode at 720 lines. On the tested Galaxy S23,
       // the experimental 644-line mode repeatedly faulted during loading;
       // forcing 720 in mcla.toml allowed gameplay to start.

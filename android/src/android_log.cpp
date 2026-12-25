@@ -393,7 +393,11 @@ class MclaSpdlogSink final : public spdlog::sinks::base_sink<std::mutex> {
 #endif
     RecordAppLine(prio, cat.c_str(), text.c_str());
 
-    if (msg.level >= spdlog::level::warn) {
+    if (msg.level < spdlog::level::warn) {
+      if (cat == "gpu" && text.find("[DIAG]") != std::string_view::npos) {
+        WriteDriver("INFO", "DIAG", "%s", text.c_str());
+      }
+    } else {
       const ObjSeverity osev = msg.level >= spdlog::level::critical
                                    ? ObjSeverity::Danger
                                    : (msg.level >= spdlog::level::err ? ObjSeverity::Error

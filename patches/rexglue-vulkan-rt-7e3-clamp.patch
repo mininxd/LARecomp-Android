@@ -1,51 +1,157 @@
+diff --git a/src/graphics/pipeline/render_target/cache.cpp b/src/graphics/pipeline/render_target/cache.cpp
+index 844c9a0..65efe9a 100644
+--- a/src/graphics/pipeline/render_target/cache.cpp
++++ b/src/graphics/pipeline/render_target/cache.cpp
+@@ -1135,10 +1135,13 @@ bool GetClearRectangleColorValue(xenos::ColorRenderTargetFormat format, const fl
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
+     case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
+       for (uint32_t i = 0; i < 4; ++i) {
+-        if (!IsFloat16Exact(biased[i])) {
++        const float max_val = (i == 3) ? 1.0f : 31.875f;
++        const float sanitized =
++            std::isfinite(biased[i]) ? std::clamp(biased[i], 0.0f, max_val) : 0.0f;
++        if (!IsFloat16Exact(sanitized)) {
+           return false;
+         }
+-        host_value_out[i] = biased[i];
++        host_value_out[i] = sanitized;
+       }
+       is_host_value_out = true;
+       return true;
+diff --git a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+index 0bec327..ed745bc 100644
+--- a/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
++++ b/src/graphics/pipeline/shader/spirv_translator_fetch.cpp
+@@ -420,7 +420,7 @@ void SpirvShaderTranslator::ProcessVertexFetchInstruction(
+               const_minus_1 = builder_->makeCompositeConstant(result_type, id_vector_temp_);
+             }
+             result = builder_->createBinBuiltinCall(result_type, ext_inst_glsl_std_450_,
+-                                                    GLSLstd450FMax, result, const_minus_1);
++                                                    GLSLstd450NMax, result, const_minus_1);
+           } break;
+           case xenos::SignedRepeatingFractionMode::kNoZero:
+             id_vector_temp_.clear();
 diff --git a/src/graphics/pipeline/shader/spirv_translator_rb.cpp b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
-index 340815f6..b88a105a 100644
+index 340815f..9ab70c7 100644
 --- a/src/graphics/pipeline/shader/spirv_translator_rb.cpp
 +++ b/src/graphics/pipeline/shader/spirv_translator_rb.cpp
-@@ -1399,6 +1399,41 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
+@@ -1399,6 +1399,79 @@ void SpirvShaderTranslator::CompleteFragmentShaderInMain() {
            builder_->getBuildPoint()->addInstruction(std::move(color_rgba_shuffle_op));
          }
  
-+        // Emulate Xenos 7e3 (k_2_10_10_10_FLOAT) finite non-negative range [0, 31.875] on Host
-+        // Render Targets (R16G16B16A16_SFLOAT) so NaN, negative, or +Inf values never persist into
-+        // additive lighting or bloom/tonemap passes.
++        // Emulate Xenos EDRAM format bounds on Host Render Targets:
++        // - flag 1 (7e3): finite [0, 31.875] RGB, [0, 1] A (NaN/Inf/neg -> 0 / max).
++        // - flag 2 (float16): flush NaN/Inf to 0 and clamp to [-65504, 65504].
++        // - flag 4 (other float/fixed RTs): flush NaN/Inf to 0.
 +        {
 +          id_vector_temp_.clear();
 +          id_vector_temp_.push_back(builder_->makeIntConstant(kSystemConstantEdramRTFormatFlags));
 +          id_vector_temp_.push_back(builder_->makeIntConstant(int32_t(color_target_index)));
-+          spv::Id rt_clamp_7e3 = builder_->createBinOp(
-+              spv::OpINotEqual, type_bool_,
-+              builder_->createLoad(
-+                  builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
-+                                              id_vector_temp_),
-+                  spv::NoPrecision),
-+              const_uint_0_);
-+          SpirvBuilder::IfBuilder if_7e3(rt_clamp_7e3, spv::SelectionControlDontFlattenMask,
-+                                         *builder_);
-+          id_vector_temp_.clear();
-+          spv::Id const_float_31_875 = builder_->makeFloatConstant(31.875f);
-+          id_vector_temp_.push_back(const_float_31_875);
-+          id_vector_temp_.push_back(const_float_31_875);
-+          id_vector_temp_.push_back(const_float_31_875);
-+          id_vector_temp_.push_back(const_float_1_);
-+          spv::Id const_float4_7e3_max =
-+              builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
-+          spv::Id is_positive =
-+              builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool4_, color, const_float4_0_);
-+          spv::Id clamped_high = builder_->createBinBuiltinCall(
-+              type_float4_, ext_inst_glsl_std_450_, GLSLstd450NMin, color, const_float4_7e3_max);
-+          spv::Id color_clamped_7e3 = builder_->createTriOp(spv::OpSelect, type_float4_,
-+                                                            is_positive, clamped_high,
-+                                                            const_float4_0_);
++          spv::Id rt_sanitize_flags = builder_->createLoad(
++              builder_->createAccessChain(spv::StorageClassUniform, uniform_system_constants_,
++                                          id_vector_temp_),
++              spv::NoPrecision);
++          spv::Id rt_sanitize_any =
++              builder_->createBinOp(spv::OpINotEqual, type_bool_, rt_sanitize_flags, const_uint_0_);
++          SpirvBuilder::IfBuilder if_sanitize(rt_sanitize_any,
++                                              spv::SelectionControlDontFlattenMask, *builder_);
++          spv::Id is_7e3 = builder_->createBinOp(spv::OpIEqual, type_bool_, rt_sanitize_flags,
++                                                 builder_->makeUintConstant(1u));
++          SpirvBuilder::IfBuilder if_7e3(is_7e3, spv::SelectionControlDontFlattenMask, *builder_);
++          spv::Id color_clamped_7e3;
++          {
++            id_vector_temp_.clear();
++            spv::Id const_float_31_875 = builder_->makeFloatConstant(31.875f);
++            id_vector_temp_.push_back(const_float_31_875);
++            id_vector_temp_.push_back(const_float_31_875);
++            id_vector_temp_.push_back(const_float_31_875);
++            id_vector_temp_.push_back(const_float_1_);
++            spv::Id const_float4_7e3_max =
++                builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
++            spv::Id is_positive =
++                builder_->createBinOp(spv::OpFOrdGreaterThan, type_bool4_, color, const_float4_0_);
++            spv::Id clamped_high = builder_->createBinBuiltinCall(
++                type_float4_, ext_inst_glsl_std_450_, GLSLstd450NMin, color, const_float4_7e3_max);
++            color_clamped_7e3 = builder_->createTriOp(spv::OpSelect, type_float4_, is_positive,
++                                                      clamped_high, const_float4_0_);
++          }
++          if_7e3.makeBeginElse();
++          spv::Id color_sanitized_other;
++          {
++            spv::Id is_nonfinite = builder_->createBinOp(
++                spv::OpLogicalOr, type_bool4_,
++                builder_->createUnaryOp(spv::OpIsNan, type_bool4_, color),
++                builder_->createUnaryOp(spv::OpIsInf, type_bool4_, color));
++            spv::Id color_finite =
++                builder_->createTriOp(spv::OpSelect, type_float4_, is_nonfinite, const_float4_0_,
++                                      color);
++            spv::Id is_fp16 = builder_->createBinOp(spv::OpIEqual, type_bool_, rt_sanitize_flags,
++                                                    builder_->makeUintConstant(2u));
++            SpirvBuilder::IfBuilder if_fp16(is_fp16, spv::SelectionControlDontFlattenMask,
++                                            *builder_);
++            spv::Id color_clamped_fp16;
++            {
++              id_vector_temp_.clear();
++              id_vector_temp_.resize(4, builder_->makeFloatConstant(-65504.0f));
++              spv::Id const_fp16_min =
++                  builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
++              id_vector_temp_.clear();
++              id_vector_temp_.resize(4, builder_->makeFloatConstant(65504.0f));
++              spv::Id const_fp16_max =
++                  builder_->makeCompositeConstant(type_float4_, id_vector_temp_);
++              color_clamped_fp16 = builder_->createTriBuiltinCall(
++                  type_float4_, ext_inst_glsl_std_450_, GLSLstd450NClamp, color_finite,
++                  const_fp16_min, const_fp16_max);
++            }
++            if_fp16.makeEndIf();
++            color_sanitized_other = if_fp16.createMergePhi(color_clamped_fp16, color_finite);
++          }
 +          if_7e3.makeEndIf();
-+          color = if_7e3.createMergePhi(color_clamped_7e3, color);
++          spv::Id color_sanitized = if_7e3.createMergePhi(color_clamped_7e3, color_sanitized_other);
++          if_sanitize.makeEndIf();
++          color = if_sanitize.createMergePhi(color_sanitized, color);
 +        }
 +
          builder_->createStore(color, color_variable);
        }
      }
+@@ -1929,7 +2002,7 @@ void SpirvShaderTranslator::FSI_DepthStencilTest(spv::Id msaa_samples,
+                                                           GLSLstd450FAbs, depth_dxy[i]);
+     }
+     spv::Id depth_max_slope = builder_->createBinBuiltinCall(
+-        type_float_, ext_inst_glsl_std_450_, GLSLstd450FMax, depth_dxy_abs[0], depth_dxy_abs[1]);
++        type_float_, ext_inst_glsl_std_450_, GLSLstd450NMax, depth_dxy_abs[0], depth_dxy_abs[1]);
+     // Calculate the polygon offset.
+     spv::Id slope_scaled_poly_offset = builder_->createNoContractionBinOp(
+         spv::OpFMul, type_float_, poly_offset_scale, depth_max_slope);
+@@ -2879,7 +2952,7 @@ std::array<spv::Id, 4> SpirvShaderTranslator::FSI_UnpackColor(std::array<spv::Id
+                                       builder_->makeUintConstant(16 * (j & 1)), component_width)),
+             component_scale);
+         component = builder_->createBinBuiltinCall(type_float_, ext_inst_glsl_std_450_,
+-                                                   GLSLstd450FMax, component_min, component);
++                                                   GLSLstd450NMax, component_min, component);
+         unpacked_16[i][j] = component;
+       }
+       builder_->createBranch(&block_format_merge);
+@@ -3363,14 +3436,14 @@ spv::Id SpirvShaderTranslator::FSI_BlendColorOrAlphaWithUnclampedResult(
+   // Min case.
+   builder_->setBuildPoint(&block_min_max_min);
+   spv::Id result_min = builder_->createBinBuiltinCall(
+-      value_type, ext_inst_glsl_std_450_, GLSLstd450FMin,
++      value_type, ext_inst_glsl_std_450_, GLSLstd450NMin,
+       is_alpha ? source_alpha_clamped : source_color_clamped, is_alpha ? dest_alpha : dest_color);
+   builder_->createBranch(&block_min_max_merge);
+ 
+   // Max case.
+   builder_->setBuildPoint(&block_min_max_max);
+   spv::Id result_max = builder_->createBinBuiltinCall(
+-      value_type, ext_inst_glsl_std_450_, GLSLstd450FMax,
++      value_type, ext_inst_glsl_std_450_, GLSLstd450NMax,
+       is_alpha ? source_alpha_clamped : source_color_clamped, is_alpha ? dest_alpha : dest_color);
+   builder_->createBranch(&block_min_max_merge);
+ 
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 3b4460a2..44fddc17 100644
+index 3b4460a..4c4618a 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -124,6 +124,10 @@ REXCVAR_DEFINE_BOOL(vulkan_sync_after_primary_buffer_end, false, "GPU/Vulkan",
@@ -54,30 +160,74 @@ index 3b4460a2..44fddc17 100644
  REXCVAR_DECLARE(uint32_t, vulkan_occlusion_query_pipeline_wait_ms);
 +REXCVAR_DEFINE_BOOL(
 +    vulkan_clamp_7e3_outputs, true, "GPU/Vulkan",
-+    "Clamp Host Render Target writes to 7e3 (k_2_10_10_10_FLOAT) range [0, 31.875] and "
-+    "sanitize NaN/Inf to match Xbox 360 EDRAM hardware");
++    "Sanitize Host Render Target writes to match Xbox 360 EDRAM bounds (7e3 [0, 31.875], "
++    "float16 [-65504, 65504], and NaN/Inf flush to 0)");
  
  namespace rex::graphics::vulkan {
  
-@@ -7905,6 +7909,16 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
+@@ -7905,6 +7909,25 @@ void VulkanCommandProcessor::UpdateSystemConstantValues(
              std::memcmp(system_constants_.edram_rt_clamp[i], rt_clamp[i], 4 * sizeof(float)) != 0;
          std::memcpy(system_constants_.edram_rt_clamp[i], rt_clamp[i], 4 * sizeof(float));
        }
 +    } else {
-+      uint32_t rt_flags =
-+          (REXCVAR_GET(vulkan_clamp_7e3_outputs) &&
-+           (color_info.color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
-+            color_info.color_format ==
-+                xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16))
-+              ? 1u
-+              : 0u;
++      uint32_t rt_flags = 0u;
++      if (REXCVAR_GET(vulkan_clamp_7e3_outputs)) {
++        switch (color_info.color_format) {
++          case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
++          case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16:
++            rt_flags = 1u;
++            break;
++          case xenos::ColorRenderTargetFormat::k_16_16_FLOAT:
++          case xenos::ColorRenderTargetFormat::k_16_16_16_16_FLOAT:
++            rt_flags = 2u;
++            break;
++          default:
++            rt_flags = 4u;
++            break;
++        }
++      }
 +      dirty |= system_constants_.edram_rt_format_flags[i] != rt_flags;
 +      system_constants_.edram_rt_format_flags[i] = rt_flags;
      }
    }
  
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 0a03c6b..87243e0 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -4528,9 +4528,18 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+               (dest_color_format == xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT ||
+                dest_color_format ==
+                    xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16)) {
++            spv::Id float_0 = builder.makeFloatConstant(0.0f);
++            spv::Id float_7e3_max = builder.makeFloatConstant(31.875f);
++            spv::Id float_1 = builder.makeFloatConstant(1.0f);
+             id_vector_temp.clear();
+             for (uint32_t i = 0; i < 4; ++i) {
+-              id_vector_temp.push_back(source_color[0][i]);
++              spv::Id comp = source_color[0][i];
++              spv::Id max_comp = (i == 3) ? float_1 : float_7e3_max;
++              spv::Id is_pos = builder.createBinOp(spv::OpFOrdGreaterThan, type_bool, comp, float_0);
++              spv::Id clamped = builder.createBinBuiltinCall(
++                  type_float, ext_inst_glsl_std_450, GLSLstd450NMin, comp, max_comp);
++              id_vector_temp.push_back(
++                  builder.createTriOp(spv::OpSelect, type_float, is_pos, clamped, float_0));
+             }
+             builder.createStore(
+                 builder.createCompositeConstruct(type_fragment_data, id_vector_temp),
+@@ -6220,8 +6229,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+           case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT:
+           case xenos::ColorRenderTargetFormat::k_2_10_10_10_FLOAT_AS_16_16_16_16: {
+             for (uint32_t j = 0; j < 3; ++j) {
++              const float v = xenos::Float7e3To32((clear_value >> (j * 10)) & 0x3FF);
+               resolve_clear_attachment.clearValue.color.float32[j] =
+-                  xenos::Float7e3To32((clear_value >> (j * 10)) & 0x3FF);
++                  std::isfinite(v) ? std::clamp(v, 0.0f, 31.875f) : 0.0f;
+             }
+             resolve_clear_attachment.clearValue.color.float32[3] =
+                 ((clear_value >> 30) & 0x3) * (1.0f / 0x3);
 diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
-index d9f9a8bd..3b274c61 100644
+index d9f9a8b..3b274c6 100644
 --- a/src/graphics/vulkan/shader.cpp
 +++ b/src/graphics/vulkan/shader.cpp
 @@ -14,6 +14,7 @@
