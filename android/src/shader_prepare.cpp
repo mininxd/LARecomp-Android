@@ -2082,7 +2082,11 @@ void MclaShaderStorageBeforeLaunch(rex::Runtime* runtime, rex::ui::Window* windo
   }
   auto fail = [&](const Failure& failure) {
     if (prepare) Fail(failure);
-    REXLOG_WARN("shader pack: {}; the game starts with the storage as it is", failure.message);
+    if (failure.code == kNoPack && rex::cvar::GetFlagByName("mcla_shader_pack").empty()) {
+      REXLOG_INFO("shader pack: {}; using local device shader & pipeline cache", failure.message);
+    } else {
+      REXLOG_WARN("shader pack: {}; the game starts with the storage as it is", failure.message);
+    }
     g_state.import_state = "unavailable";
   };
 

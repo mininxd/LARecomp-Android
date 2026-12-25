@@ -1145,6 +1145,7 @@ void MclaApp::ApplyPcDefaults() {
       {"async_shader_compilation", "true"},
       {"vulkan_async_placeholder_pipelines", "false"},
       {"vulkan_startup_pipeline_warm_budget_ms", "2000"},
+      {"vulkan_threaded_submission_split_draws", "350"},
       {"store_shaders", "true"},
       {"gpu_allow_invalid_fetch_constants", "true"},
       {"vulkan_mobile_spirv_opt", "true"},

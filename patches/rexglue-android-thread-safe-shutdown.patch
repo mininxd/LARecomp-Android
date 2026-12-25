@@ -1,0 +1,261 @@
+diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
+index f134a21..1f1927a 100644
+--- a/src/core/threading_posix.cpp
++++ b/src/core/threading_posix.cpp
+@@ -782,6 +782,9 @@ class PosixCondition<Thread> : public PosixConditionBase {
+   /// Thread::GetCurrentThread() on the main thread
+   explicit PosixCondition(pthread_t thread)
+       : thread_(thread),
++#if REX_PLATFORM_ANDROID
++        kernel_tid_(static_cast<pid_t>(syscall(SYS_gettid))),
++#endif
+         signaled_(false),
+         exit_code_(0),
+         state_(State::kRunning),
+@@ -892,7 +895,18 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ #else
+     cpu_set_t cpu_set;
+ #if REX_PLATFORM_ANDROID
+-    if (sched_getaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
++    pid_t target_tid = -1;
++    {
++      std::unique_lock<std::mutex> lock(state_mutex_);
++      if (state_ == State::kFinished || kernel_tid_ <= 0) {
++        return std::numeric_limits<uint64_t>::max();
++      }
++      target_tid = kernel_tid_;
++    }
++    if (sched_getaffinity(target_tid, sizeof(cpu_set_t), &cpu_set) != 0) {
++      if (errno == ESRCH) {
++        return std::numeric_limits<uint64_t>::max();
++      }
+       assert_always();
+     }
+ #else
+@@ -925,8 +939,18 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       }
+     }
+ #if REX_PLATFORM_ANDROID
+-    if (sched_setaffinity(pthread_gettid_np(thread_), sizeof(cpu_set_t), &cpu_set) != 0) {
+-      assert_always();
++    pid_t target_tid = -1;
++    {
++      std::unique_lock<std::mutex> lock(state_mutex_);
++      if (state_ == State::kFinished || kernel_tid_ <= 0) {
++        return;
++      }
++      target_tid = kernel_tid_;
++    }
++    if (sched_setaffinity(target_tid, sizeof(cpu_set_t), &cpu_set) != 0) {
++      if (errno != ESRCH) {
++        assert_always();
++      }
+     }
+ #else
+     if (pthread_setaffinity_np(thread_, sizeof(cpu_set_t), &cpu_set) != 0) {
+@@ -970,6 +994,24 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ 
+   void QueueUserCallback(std::function<void()> callback) {
+     WaitStarted();
++    bool is_current_thread = false;
++#if REX_PLATFORM_ANDROID
++    pid_t target_tid = -1;
++#endif
++    {
++      std::unique_lock<std::mutex> lock(state_mutex_);
++      if (state_ == State::kFinished) {
++        return;
++      }
++      is_current_thread = pthread_equal(thread_, pthread_self()) != 0;
++#if REX_PLATFORM_ANDROID
++      target_tid = kernel_tid_;
++      if (!is_current_thread && target_tid <= 0) {
++        return;
++      }
++#endif
++    }
++
+     {
+       std::unique_lock<std::mutex> lock(callback_mutex_);
+       user_callbacks_.push_back(std::move(callback));
+@@ -978,7 +1020,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ 
+     // If the callback is queued on the current thread, don't self-signal.
+     // Alertable waits drain this queue in normal thread context.
+-    if (pthread_equal(thread_, pthread_self())) {
++    if (is_current_thread) {
+       if (alertable_state_) {
+         DispatchQueuedUserCallbacks();
+       }
+@@ -989,17 +1031,22 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     // macOS has no sigqueue/pthread_sigqueue; pthread_kill delivers the signal
+     // without the sigval payload.
+     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadUserCallback));
++    int err = result;
++#elif REX_PLATFORM_ANDROID
++    // signal_handler treats kThreadUserCallback solely as a wakeup hint; deliver via
++    // tgkill with the cached kernel TID instead of sigqueue(pthread_gettid_np(thread_))
++    // which aborts Bionic when a thread has exited or fails with -1 for non-leader tids.
++    int rc = syscall(SYS_tgkill, getpid(), target_tid,
++                     GetSystemSignal(SignalType::kThreadUserCallback));
++    int err = (rc == 0) ? 0 : errno;
++    int result = err;
+ #else
+     sigval value{};
+     value.sival_ptr = this;
+-#if REX_PLATFORM_ANDROID
+-    int result = sigqueue(pthread_gettid_np(thread_),
+-                          GetSystemSignal(SignalType::kThreadUserCallback), value);
+-#else
+     int result = pthread_sigqueue(thread_, GetSystemSignal(SignalType::kThreadUserCallback), value);
++    int err = result;
+ #endif
+-#endif
+-    if (result != 0) {
++    if (result != 0 && err != ESRCH) {
+       REXSYS_WARN("QueueUserCallback: signal delivery failed ({})", result);
+     }
+   }
+@@ -1054,13 +1101,22 @@ class PosixCondition<Thread> : public PosixConditionBase {
+     }
+     WaitStarted();
+     bool is_current_thread = pthread_self() == thread_;
++#if REX_PLATFORM_ANDROID
++    pid_t target_tid = -1;
++#endif
+     {
+       std::unique_lock<std::mutex> lock(state_mutex_);
++      if (state_ == State::kFinished) {
++        return false;
++      }
+       if (out_previous_suspend_count) {
+         *out_previous_suspend_count = suspend_count_;
+       }
+       state_ = State::kSuspended;
+       ++suspend_count_;
++#if REX_PLATFORM_ANDROID
++      target_tid = kernel_tid_;
++#endif
+     }
+ 
+     if (is_current_thread) {
+@@ -1068,12 +1124,24 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       return true;
+     }
+ 
++#if REX_PLATFORM_ANDROID
++    if (target_tid <= 0) {
++      return false;
++    }
++    int result =
++        syscall(SYS_tgkill, getpid(), target_tid, GetSystemSignal(SignalType::kThreadSuspend));
++    return result == 0;
++#else
+     int result = pthread_kill(thread_, GetSystemSignal(SignalType::kThreadSuspend));
+     return result == 0;
++#endif
+   }
+ 
+   void Terminate(int exit_code) {
+     bool is_current_thread = pthread_self() == thread_;
++#if REX_PLATFORM_ANDROID
++    pid_t target_tid = -1;
++#endif
+     {
+       std::unique_lock<std::mutex> lock(state_mutex_);
+       if (state_ == State::kFinished) {
+@@ -1087,6 +1155,10 @@ class PosixCondition<Thread> : public PosixConditionBase {
+         }
+         return;
+       }
++#if REX_PLATFORM_ANDROID
++      target_tid = kernel_tid_;
++      kernel_tid_ = -1;
++#endif
+       state_ = State::kFinished;
+     }
+ 
+@@ -1101,8 +1173,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
+       pthread_exit(reinterpret_cast<void*>(exit_code));
+     } else {
+ #if REX_PLATFORM_ANDROID
+-      if (pthread_kill(thread_, GetSystemSignal(SignalType::kThreadTerminate)) != 0) {
+-        assert_always();
++      if (target_tid > 0) {
++        int rc = syscall(SYS_tgkill, getpid(), target_tid,
++                         GetSystemSignal(SignalType::kThreadTerminate));
++        if (rc != 0 && errno != ESRCH) {
++          assert_always();
++        }
+       }
+ #else
+       if (pthread_cancel(thread_) != 0) {
+@@ -1131,8 +1207,16 @@ class PosixCondition<Thread> : public PosixConditionBase {
+   static void* ThreadStartRoutine(void* parameter);
+   inline bool signaled() const override { return signaled_; }
+   inline void post_execution() override {
+-    if (thread_) {
+-      pthread_join(thread_, nullptr);
++    pthread_t to_join = 0;
++    {
++      std::unique_lock<std::mutex> lock(state_mutex_);
++      if (!joined_ && thread_) {
++        joined_ = true;
++        to_join = thread_;
++      }
++    }
++    if (to_join) {
++      pthread_join(to_join, nullptr);
+     }
+ #if defined(__APPLE__)
+     if (suspend_sem_ != SEM_FAILED) {
+@@ -1144,10 +1228,14 @@ class PosixCondition<Thread> : public PosixConditionBase {
+ #endif
+   }
+   pthread_t thread_;
++#if REX_PLATFORM_ANDROID
++  pid_t kernel_tid_ = -1;
++#endif
+ #if REX_PLATFORM_PS5
+   DirectStack direct_stack_;
+ #endif
+   bool signaled_;
++  bool joined_ = false;
+   int exit_code_;
+   State state_;             // Protected by state_mutex_
+   uint32_t suspend_count_;  // Protected by state_mutex_
+@@ -1539,6 +1627,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+   current_thread_condition_ = &thread->handle_;
+   {
+     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
++#if REX_PLATFORM_ANDROID
++    thread->handle_.kernel_tid_ = static_cast<pid_t>(syscall(SYS_gettid));
++#endif
+     thread->handle_.state_ = create_suspended ? State::kSuspended : State::kRunning;
+     // Arm the suspend counter in the SAME critical section that publishes the
+     // started state. Resume() only waits for state_ != kUninitialized, so if it
+@@ -1561,6 +1652,9 @@ void* PosixCondition<Thread>::ThreadStartRoutine(void* parameter) {
+ 
+   {
+     std::unique_lock<std::mutex> lock(thread->handle_.state_mutex_);
++#if REX_PLATFORM_ANDROID
++    thread->handle_.kernel_tid_ = -1;
++#endif
+     thread->handle_.state_ = State::kFinished;
+   }
+ 
+diff --git a/src/system/kernel_state.cpp b/src/system/kernel_state.cpp
+index 697399c..ab73f0c 100644
+--- a/src/system/kernel_state.cpp
++++ b/src/system/kernel_state.cpp
+@@ -1000,7 +1000,9 @@ void KernelState::TerminateTitle() {
+   // callback per target (alertable waits/delays).
+   SignalAllWaitableObjects();
+   for (auto& thread : target_threads) {
+-    thread->thread()->QueueUserCallback([] {});
++    if (thread && thread->is_running()) {
++      thread->thread()->QueueUserCallback([] {});
++    }
+   }
+ 
+   WaitForThreadsToExit(target_threads, kCooperativeExitTimeoutMs);

@@ -94,21 +94,33 @@ std::string ReadAscii(const uint8_t* base, rex::memory::Memory* mem, uint32_t ea
 }
 
 bool IsDevDriveProbe(const std::string& path) {
-  if (path.size() >= 2 && (path[0] == 't' || path[0] == 'T') && path[1] == ':') {
+  std::string norm;
+  norm.reserve(path.size());
+  for (unsigned char ch : path) {
+    if (ch == '\\') {
+      norm.push_back('/');
+    } else if (ch >= 'A' && ch <= 'Z') {
+      norm.push_back(static_cast<char>(ch + ('a' - 'A')));
+    } else {
+      norm.push_back(static_cast<char>(ch));
+    }
+  }
+  if (norm.size() >= 2 && norm[0] == 't' && norm[1] == ':') {
     return true;
   }
-  // Retail MCLA probes unshipped .dcl shader source declarations and test_*.loc files
-  // hundreds of times during startup/menu init; skip them to avoid FUSE fflush floods.
-  if (path.find("/dcl/") != std::string::npos || path.find("\\dcl\\") != std::string::npos) {
-    return true;
-  }
-  if (path.size() >= 4 && path.compare(path.size() - 4, 4, ".dcl") == 0) {
-    return true;
-  }
-  if (path.find("tune/race/test_") != std::string::npos) {
-    return true;
-  }
-  return false;
+  // Retail MCLA speculatively probes dev files, alternate archives, optional icons,
+  // ambience banks, and metadata files (.dcl/.loc/.lst/.mcform/.fonttex/rpf.xml).
+  auto ends_with = [&norm](const char* suffix, size_t len) {
+    return norm.size() >= len && norm.compare(norm.size() - len, len, suffix) == 0;
+  };
+  return norm.find("/dcl/") != std::string::npos ||
+         norm.find("tune/race/test_") != std::string::npos ||
+         norm.find("icon_ingame") != std::string::npos ||
+         norm.find("ambience_stream") != std::string::npos ||
+         norm.find("$/audio/") != std::string::npos ||
+         norm.find("rpf.xml") != std::string::npos ||
+         ends_with(".dcl", 4) || ends_with(".loc", 4) || ends_with(".lst", 4) ||
+         ends_with(".mcform", 7) || ends_with(".fonttex", 8);
 }
 
 // --- Car damage texture tracking (mcVertDamageTexture) -----------------------

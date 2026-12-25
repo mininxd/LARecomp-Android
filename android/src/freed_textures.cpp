@@ -146,12 +146,8 @@ extern "C" REX_FUNC(sub_82184ED0) {
     const std::string tname = LookupTexNameLocked(ctx.r3.u32);
     if (const int emptied = g_registry.Dying(mem, ctx.r3.u32)) {
       const int total = g_emptied_count.fetch_add(emptied, std::memory_order_relaxed) + emptied;
-      mcla::logx::WriteObject(
-          mcla::logx::ObjSeverity::Warn, "TEXTURE",
-          "cleared %d stale slot(s) for destroyed texture %s (0x%08X)", emptied, tname.c_str(),
-          ctx.r3.u32);
-      if (total <= 10 || (total & 63) == 0) {
-        REXLOG_WARN("[TEXTURES] cleared {} stale slot(s) for destroyed texture {} ({:#010x}) (total={})",
+      if (total <= 3 || (total & 255) == 0) {
+        REXLOG_INFO("[TEXTURES] cleared {} stale slot(s) for destroyed texture {} ({:#010x}) (total={})",
                     emptied, tname, ctx.r3.u32, total);
       }
     }
@@ -175,13 +171,8 @@ extern "C" REX_FUNC(sub_82189CE0) {
     return;
   }
 
-  if (texture && mem.Readable(texture + 28u, 4) && mem.Read(texture + 28u) == 0) {
-    std::lock_guard<std::mutex> lock(g_mutex);
-    const std::string tname = LookupTexNameLocked(texture);
-    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Error, "TEXTURE",
-                            "grcEffect::SetTexture bound '%s' (0x%08X) with null D3DTexture",
-                            tname.c_str(), texture);
-  }
+  // RAGE frequently passes placeholder/unbound grcTextureXenon objects with null D3DTexture
+  // (texture+28 == 0) during effect resets; let SetTexture handle the unbind without error spam.
 
   const uint64_t argument = ctx.r3.u64;
   uint32_t destroy = 0;

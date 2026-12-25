@@ -250,20 +250,23 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             CounterDelta(counters.fence_waits, last_counters_.fence_waits),
             CounterDelta(counters.fence_wait_us, last_counters_.fence_wait_us),
             CounterDelta(counters.draws, last_counters_.draws),
-            CounterDelta(counters.host_draws, last_counters_.host_draws)};
+            CounterDelta(counters.host_draws, last_counters_.host_draws),
+            CounterDelta(counters.culled_draws, last_counters_.culled_draws),
+            CounterDelta(counters.desc_cache_hits, last_counters_.desc_cache_hits)};
         last_counters_ = counters;
         REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
                     "{} samples, not display scanout", fps_, p50_, p95_, times.size());
         REXLOG_INFO(
             "Vulkan telemetry (5s): pipeline waits={} ({} us), submission handoff waits={} ({} us), "
-            "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={}",
+            "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={} culled={} desc_hits={}",
             delta.pipeline_waits, delta.pipeline_wait_us, delta.submission_thread_waits,
             delta.submission_thread_wait_us, delta.fence_waits, delta.fence_wait_us,
-            delta.submissions, delta.submit_us, delta.draws, delta.host_draws);
+            delta.submissions, delta.submit_us, delta.draws, delta.host_draws,
+            delta.culled_draws, delta.desc_cache_hits);
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu culled=%llu desc_hits=%llu",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
             cpu_pct_, gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
@@ -274,7 +277,9 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             static_cast<unsigned long long>(delta.submissions),
             static_cast<unsigned long long>(delta.submit_us),
             static_cast<unsigned long long>(delta.draws),
-            static_cast<unsigned long long>(delta.host_draws));
+            static_cast<unsigned long long>(delta.host_draws),
+            static_cast<unsigned long long>(delta.culled_draws),
+            static_cast<unsigned long long>(delta.desc_cache_hits));
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error
