@@ -73,6 +73,19 @@ clean checkout:
 19. `rexglue-android-render-diagnostics.patch` — log host RT Vulkan format
     selection, swap/gamma/PWL/compute state, TAA squeeze state, and per-pass
     shader/RT/blend/exposure draw signatures (`[DIAG]`) to `driver_log.txt`.
+20. `rexglue-android-tbdr-engine-opt.patch` — fix descriptor layout mask UB on
+    pipeline layout switch (`VK_ERROR_DEVICE_LOST`), serialize
+    `VulkanPresenter` deferred refresher submission tracking, fix scratch buffer
+    stage/access mask swap, run occlusion queries inside active render passes
+    with coalesced reset/copy and mobile non-precise flag, dynamically tighten
+    `VkRenderPassBeginInfo.renderArea` to 32x32-tile-aligned scissor unions,
+    enable `LOAD_OP_DONT_CARE` for full-RT clear-only passes, add dual-face
+    and empty-viewport draw culling, guard `split_draws` mid-render-pass,
+    replace nested `DontFlattenMask` 7e3 export branches with branchless
+    `OpSelect`+`NClamp`, extend FP16 `fp32_protected` propagation to fixed
+    point, downgrade physical device list logs to `INFO`, and add TBDR telemetry
+    counters (`render_passes`, `occ_queries`, `rp_load_dont_care`,
+    `tight_area_saved_pixels`, `full_area_pixels`).
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

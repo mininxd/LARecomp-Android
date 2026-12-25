@@ -252,21 +252,33 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             CounterDelta(counters.draws, last_counters_.draws),
             CounterDelta(counters.host_draws, last_counters_.host_draws),
             CounterDelta(counters.culled_draws, last_counters_.culled_draws),
-            CounterDelta(counters.desc_cache_hits, last_counters_.desc_cache_hits)};
+            CounterDelta(counters.desc_cache_hits, last_counters_.desc_cache_hits),
+            CounterDelta(counters.render_passes, last_counters_.render_passes),
+            CounterDelta(counters.occ_queries, last_counters_.occ_queries),
+            CounterDelta(counters.tight_area_saved_pixels,
+                         last_counters_.tight_area_saved_pixels),
+            CounterDelta(counters.full_area_pixels, last_counters_.full_area_pixels),
+            CounterDelta(counters.rp_load_dont_care, last_counters_.rp_load_dont_care)};
         last_counters_ = counters;
+        const double area_saved_pct =
+            delta.full_area_pixels > 0
+                ? (100.0 * double(delta.tight_area_saved_pixels) / double(delta.full_area_pixels))
+                : 0.0;
         REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
                     "{} samples, not display scanout", fps_, p50_, p95_, times.size());
         REXLOG_INFO(
             "Vulkan telemetry (5s): pipeline waits={} ({} us), submission handoff waits={} ({} us), "
-            "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={} culled={} desc_hits={}",
+            "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={} culled={} "
+            "desc_hits={} rp={} occ_q={} rp_dontcare={} area_saved={:.1f}%",
             delta.pipeline_waits, delta.pipeline_wait_us, delta.submission_thread_waits,
             delta.submission_thread_wait_us, delta.fence_waits, delta.fence_wait_us,
             delta.submissions, delta.submit_us, delta.draws, delta.host_draws,
-            delta.culled_draws, delta.desc_cache_hits);
+            delta.culled_draws, delta.desc_cache_hits, delta.render_passes, delta.occ_queries,
+            delta.rp_load_dont_care, area_saved_pct);
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu culled=%llu desc_hits=%llu",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%%",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
             cpu_pct_, gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
@@ -279,7 +291,11 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             static_cast<unsigned long long>(delta.draws),
             static_cast<unsigned long long>(delta.host_draws),
             static_cast<unsigned long long>(delta.culled_draws),
-            static_cast<unsigned long long>(delta.desc_cache_hits));
+            static_cast<unsigned long long>(delta.desc_cache_hits),
+            static_cast<unsigned long long>(delta.render_passes),
+            static_cast<unsigned long long>(delta.occ_queries),
+            static_cast<unsigned long long>(delta.rp_load_dont_care),
+            area_saved_pct);
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error

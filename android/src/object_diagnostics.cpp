@@ -250,7 +250,7 @@ extern "C" REX_FUNC(sub_821BDF20) {
     rex::memory::Memory* mem = nullptr;
     const uint8_t* cur_base = GuestBase(&mem);
     const std::string path = ReadAscii(cur_base, mem, path_ea, 256);
-    if (!path.empty() && !IsDevDriveProbe(path)) {
+    if (!path.empty() && !IsDevDriveProbe(path) && caller_lr != 0x821CA708u) {
       mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "VFS",
                               "fiDevice::Open failed (missing file, lr=0x%08X): '%s'",
                               caller_lr, path.c_str());
