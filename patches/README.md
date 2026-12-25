@@ -52,6 +52,10 @@ clean checkout:
     mailbox present modes by default on Android (use FIFO to avoid 200-400 FPS
     UI spin); run mobile SPIR-V optimization (`spirv_mobile_opt`) on shader
     modules before `vkCreateShaderModule`; log mobile GPU vendor architecture.
+14. `rexglue-dynamic-resolution.patch` — add hot-reload `scene_resolution_percent`
+    (25%–100%) to ReXGlue's squeezed scene rendering + direct resolve stretch
+    path without requiring FSR or Vulkan 1.3, keeping HUD/menus at native size
+    while scaling 3D gameplay resolution dynamically.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

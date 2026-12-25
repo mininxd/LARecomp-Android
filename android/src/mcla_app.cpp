@@ -5,6 +5,7 @@
 #include "pc_triggers.h"
 #include "fps_counter.h"
 #include "fps_overlay.h"
+#include "dynamic_resolution.h"
 #include "android_log.h"
 
 #include <cstdint>
@@ -1151,14 +1152,8 @@ void MclaApp::ApplyPcDefaults() {
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
       {"vulkan_pipeline_cache_file", "true"},
-      // With async pipeline creation, a frame that used a pipeline still being
-      // created is not presented: the last picture stays up, for up to
-      // vulkan_async_skip_incomplete_frames_max_ms (100 ms by default). At the
-      // 30 FPS cap the game runs at, 100 ms holds one picture for three frame
-      // intervals, which is most visible while a car loads and its new
-      // pipelines are compiled. One interval plus a little keeps the hold to a
-      // single frame; the object appears as soon as its pipeline is ready.
-      {"vulkan_async_skip_incomplete_frames_max_ms", "40"},
+      // Start scene rendering at 50% on mobile TBDR (dynamic resolution can drop down to 25%).
+      {"scene_resolution_percent", "50"},
       // Keep the guest video mode at 720 lines. On the tested Galaxy S23,
       // the experimental 644-line mode repeatedly faulted during loading;
       // forcing 720 in mcla.toml allowed gameplay to start.
@@ -1249,6 +1244,7 @@ void MclaApp::OnPostSetup() {
   mcla::logx::WriteApp(4, "MCLA", "OnPostSetup: configuring frame timing, dev pad, VFS symlinks");
   ConfigureFrameTiming();
   FollowCursorSetting();
+  mcla::InitDynamicResolution();
 
   MclaDevPadStart(window(), imgui_drawer());
   MclaPcTriggersStart();

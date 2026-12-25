@@ -15,6 +15,7 @@
 #include "mcla_app.h"
 #include "pc_triggers.h"
 #include "fps_counter.h"
+#include "dynamic_resolution.h"
 #include "vibration.h"
 
 #include <algorithm>
@@ -776,6 +777,7 @@ void mcla_frame_delta(PPCRegister& r8) {
   MclaProfileCountUpdate();
   MclaTickButtonPrompts();
   MclaTickPerfOptions();
+  mcla::TickDynamicResolution();
   MclaTickSettingsMenu();
 
 #if !REX_PLATFORM_PS5

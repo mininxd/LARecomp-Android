@@ -3,6 +3,7 @@
 #ifdef __ANDROID__
 
 #include "android_log.h"
+#include "dynamic_resolution.h"
 #include "fps_counter.h"
 
 #include <SDL3/SDL.h>
@@ -228,11 +229,12 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         logged_ = now;
         REXLOG_INFO("host presentation (recent 2s): {:.2f} FPS, p50 {:.2f} ms, p95 {:.2f} ms; "
                     "{} samples, not display scanout", fps_, p50_, p95_, times.size());
+        const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | cpu=%.0f%% gpu=%.0f%%",
-            fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, cpu_pct_,
-            gpu_pct_);
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%%",
+            fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
+            cpu_pct_, gpu_pct_);
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error
@@ -243,8 +245,8 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             last_perf_error_ = (psev == mcla::logx::ObjSeverity::Error);
             mcla::logx::WriteObject(
                 psev, "PERF",
-                "Frame pacing bottleneck: game=%.1f FPS p95=%.1f ms (present=%.1f FPS p50=%.1f ms cpu=%.0f%% gpu=%.0f%%)",
-                game.fps, game.p95_ms, fps_, p50_, cpu_pct_, gpu_pct_);
+                "Frame pacing bottleneck: game=%.1f FPS p95=%.1f ms (present=%.1f FPS res=%u%% cpu=%.0f%% gpu=%.0f%%)",
+                game.fps, game.p95_ms, fps_, res_pct, cpu_pct_, gpu_pct_);
           }
         }
       }
@@ -258,9 +260,11 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       const int fps_i = std::max(0, int(std::lround(disp_fps)));
       const int cpu_i = std::clamp(int(std::lround(cpu_pct_)), 0, 100);
       const int gpu_i = std::clamp(int(std::lround(gpu_pct_)), 0, 100);
-      char text[128];
-      std::snprintf(text, sizeof(text), "FPS: %d (%.1f ms)  |  CPU: %d%%  |  GPU: %d%%",
-                    fps_i, disp_ms, cpu_i, gpu_i);
+      const unsigned res_pct = CurrentDynamicResolutionPercent();
+      char text[160];
+      std::snprintf(text, sizeof(text),
+                    "FPS: %d (%.1f ms)  |  Res: %u%%  |  CPU: %d%%  |  GPU: %d%%",
+                    fps_i, disp_ms, res_pct, cpu_i, gpu_i);
 
       // Copy mc3dr DisplayLogsOverlay top-right dark rounded pill styling.
       const float k = std::max(1.0f, ImGui::GetFontSize() / 13.0f);

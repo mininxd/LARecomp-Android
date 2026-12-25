@@ -1,0 +1,195 @@
+diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
+index 2067c9dd..cdc97fab 100644
+--- a/include/rex/graphics/command_processor.h
++++ b/include/rex/graphics/command_processor.h
+@@ -416,6 +416,7 @@ class CommandProcessor {
+     // not jittered, and FSR does not run in it.
+     bool up_wanted = false;
+     bool up_armed = false;
++    bool scale_only = false;
+     // The ratio (temporal_aa_upscale) the frame was started with.
+     double up_ratio = 1.0;
+     uint8_t up_state = 0;
+diff --git a/src/graphics/command_processor.cpp b/src/graphics/command_processor.cpp
+index cb0a2bd1..89a1ccfb 100644
+--- a/src/graphics/command_processor.cpp
++++ b/src/graphics/command_processor.cpp
+@@ -1591,8 +1591,8 @@ void CommandProcessor::OnGuestMarker(uint32_t kind, [[maybe_unused]] uint32_t va
+   }
+   switch (GuestMarkerKind(kind)) {
+     case GuestMarkerKind::kSceneBegin:
+-      // Temporal AA: the scene's draws from here on are jittered.
+-      taa_frame_.in_scene = taa_frame_.mode != TaaMode::kOff;
++      // Temporal AA or dynamic scale: the scene's draws from here on are tracked.
++      taa_frame_.in_scene = (taa_frame_.mode != TaaMode::kOff) || taa_frame_.up_wanted;
+       break;
+     case GuestMarkerKind::kSceneTranslucent:
+       TaaSceneMarker(0);
+@@ -1602,7 +1602,7 @@ void CommandProcessor::OnGuestMarker(uint32_t kind, [[maybe_unused]] uint32_t va
+       break;
+     case GuestMarkerKind::kSceneEnd:
+       taa_frame_.in_scene = false;
+-      taa_frame_.post = taa_frame_.mode != TaaMode::kOff;
++      taa_frame_.post = (taa_frame_.mode != TaaMode::kOff) || taa_frame_.up_wanted;
+       break;
+     case GuestMarkerKind::kTonemapBegin:
+       hdr_frame_.tonemap = true;
+diff --git a/src/graphics/temporal_aa.cpp b/src/graphics/temporal_aa.cpp
+index 807c7a71..e27e9a7b 100644
+--- a/src/graphics/temporal_aa.cpp
++++ b/src/graphics/temporal_aa.cpp
+@@ -90,10 +90,15 @@ REXCVAR_DEFINE_DOUBLE(temporal_aa_upscale, 1.0, "GPU",
+                       "The size is the output's over the ratio, rounded: 1920x1080 for a "
+                       "2560x1440 output at 4/3. Post-processing and the HUD stay at the output "
+                       "size.")
+-    .range(1.0, 3.0)
++    .range(1.0, 4.0)
+     .lifecycle(rex::cvar::Lifecycle::kHotReload)
+     // The game sets it from its own setting, like temporal_aa.
+     .transient();
++REXCVAR_DEFINE_INT32(scene_resolution_percent, 100, "GPU",
++                     "Dynamic 3D scene resolution scale percentage (25-100) using squeezed scene "
++                     "rendering + direct resolve stretch (works without FSR)")
++    .range(25, 100)
++    .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ REXCVAR_DEFINE_STRING(temporal_aa_upscale_available, "unknown", "GPU",
+                       "FSR upscaling, set by the GPU plugin when the first frame ends: whether "
+                       "the scene can be drawn smaller here (yes), or not (no: render targets "
+@@ -345,6 +350,26 @@ void CommandProcessor::TaaUpscaleDecide() {
+   auto surface = regs.Get<reg::RB_SURFACE_INFO>();
+   uint32_t scale_x = 1, scale_y = 1;
+   HdrDrawResolutionScale(scale_x, scale_y);
++  if (taa_frame_.scale_only && surface.msaa_samples == xenos::MsaaSamples::k1X &&
++      HdrHostRenderTargets()) {
++    const uint32_t pitch_px = surface.surface_pitch * scale_x;
++    if (pitch_px >= 640 &&
++        (!taa_up_.out_width ||
++         (pitch_px >= taa_up_.out_width && pitch_px <= taa_up_.out_width + 160 * scale_x))) {
++      const uint32_t target_w = pitch_px;
++      const uint32_t target_h = hdr_output_height_ ? hdr_output_height_ : 720 * scale_y;
++      if (taa_up_.out_width != target_w || taa_up_.out_height != target_h) {
++        taa_up_.out_width = target_w;
++        taa_up_.out_height = target_h;
++        TaaUpscaleSizes(true, taa_frame_.up_ratio);
++      }
++      if (taa_up_.render_width < taa_up_.out_width) {
++        taa_up_.scene_pitch = surface.surface_pitch;
++        taa_frame_.up_state = 1;
++      }
++    }
++    return;
++  }
+   if (surface.msaa_samples != xenos::MsaaSamples::k1X || !taa_up_.out_width ||
+       surface.surface_pitch * scale_x != taa_up_.out_width ||
+       taa_up_.render_width >= taa_up_.out_width || !HdrHostRenderTargets()) {
+@@ -625,7 +650,7 @@ void CommandProcessor::TaaEndFrame() {
+   }
+   // A squeezed frame in which the anti-aliasing pass didn't run shows the scene stretched
+   // (blocky) for that one frame; the next isn't squeezed.
+-  if (taa_frame_.up_state == 1 && !taa_frame_.done) {
++  if (taa_frame_.up_state == 1 && !taa_frame_.done && !taa_frame_.scale_only) {
+     static std::atomic<uint32_t> unfinished_logged{0};
+     if (unfinished_logged.fetch_add(1) < 5) {
+       REXGPU_WARN("FSR upscaling: a squeezed frame ended without the FSR pass ({})",
+@@ -647,7 +672,9 @@ void CommandProcessor::TaaEndFrame() {
+   if (frame.mode == TaaMode::kOff && frame_generation_inputs_given_) {
+     frame.mode = TaaMode::kVectors;
+   }
+-  if (frame.mode == TaaMode::kOff) {
++  const int32_t scale_pct = std::clamp(REXCVAR_GET(scene_resolution_percent), 25, 100);
++  const bool want_scale_only = (frame.mode == TaaMode::kOff) && (scale_pct < 100);
++  if (!want_scale_only && frame.mode == TaaMode::kOff) {
+     taa_last_done_ = false;
+     taa_have_last_camera_ = false;
+     taa_last_time_ = 0;
+@@ -665,43 +692,56 @@ void CommandProcessor::TaaEndFrame() {
+     }
+   } else {
+     taa_off_since_ = 0;
+-    // The size FSR is made for, with the ratio asked for now (TaaReady compares).
+-    // Read once: the frame is squeezed and finished with this ratio even if the setting changes.
+-    frame.up_ratio = REXCVAR_GET(temporal_aa_upscale);
+-    TaaUpscaleSizes(frame.mode == TaaMode::kFsr, frame.up_ratio);
+-    frame.up_wanted = frame.mode == TaaMode::kFsr && !taa_up_.failed && frame.up_ratio > 1.0 &&
+-                      TaaUpscaleSupported();
+-    if (frame.up_wanted) {
+-      // Squeezed (and jittered) when FSR exists for the render size and the last frame
+-      // had the anti-aliasing draw, which FSR then runs at: not after a squeezed frame
+-      // the pass didn't run in (the frame wasn't what it was thought to be); three of those
+-      // in a row give upscaling up.
+-      if (taa_last_squeezed_ && !taa_last_done_) {
+-        if (++taa_up_misses_ >= 3) {
+-          TaaUpscaleFail("squeezed frames without the FSR pass");
+-          taa_up_.failed = true;
+-          frame.up_wanted = false;
++    if (want_scale_only) {
++      frame.scale_only = true;
++      frame.up_ratio = 100.0 / double(scale_pct);
++      if (!taa_up_.out_width && hdr_output_width_ && hdr_output_height_) {
++        taa_up_.out_width = hdr_output_width_;
++        taa_up_.out_height = hdr_output_height_;
++      }
++      TaaUpscaleSizes(true, frame.up_ratio);
++      frame.up_wanted = !taa_up_.failed && frame.up_ratio > 1.0 && TaaUpscaleSupported();
++      frame.up_armed = frame.up_wanted;
++      frame.armed = false;
++    } else {
++      // The size FSR is made for, with the ratio asked for now (TaaReady compares).
++      // Read once: the frame is squeezed and finished with this ratio even if the setting changes.
++      frame.up_ratio = REXCVAR_GET(temporal_aa_upscale);
++      TaaUpscaleSizes(frame.mode == TaaMode::kFsr, frame.up_ratio);
++      frame.up_wanted = frame.mode == TaaMode::kFsr && !taa_up_.failed && frame.up_ratio > 1.0 &&
++                        TaaUpscaleSupported();
++      if (frame.up_wanted) {
++        // Squeezed (and jittered) when FSR exists for the render size and the last frame
++        // had the anti-aliasing draw, which FSR then runs at: not after a squeezed frame
++        // the pass didn't run in (the frame wasn't what it was thought to be); three of those
++        // in a row give upscaling up.
++        if (taa_last_squeezed_ && !taa_last_done_) {
++          if (++taa_up_misses_ >= 3) {
++            TaaUpscaleFail("squeezed frames without the FSR pass");
++            taa_up_.failed = true;
++            frame.up_wanted = false;
++          }
++        } else {
++          frame.up_armed = taa_last_hook_ && TaaReady() && debug != 2;
++          if (taa_last_done_) {
++            taa_up_misses_ = 0;
++          }
+         }
++        frame.armed = frame.up_armed;
+       } else {
+-        frame.up_armed = taa_last_hook_ && TaaReady() && debug != 2;
+-        if (taa_last_done_) {
+-          taa_up_misses_ = 0;
+-        }
++        // Jittered only after a frame the pass ran in, so a frame without it (no
++        // scene, the upscaler not ready yet) never shows the shake.
++        frame.armed = frame.mode == TaaMode::kFsr && taa_last_done_ && TaaReady() && debug != 2;
++      }
++      if (frame.armed) {
++        // FSR's phase count: 8 x (output / render)^2.
++        float scale = taa_up_.render_width ? float(taa_up_.out_width) / float(taa_up_.render_width)
++                                           : 1.0f;
++        uint32_t phases = std::max(kTaaJitterPhases, uint32_t(std::ceil(8.0f * scale * scale)));
++        uint32_t phase = taa_jitter_index_++ % phases + 1;
++        frame.jitter[0] = TaaHalton(phase, 2) - 0.5f;
++        frame.jitter[1] = TaaHalton(phase, 3) - 0.5f;
+       }
+-      frame.armed = frame.up_armed;
+-    } else {
+-      // Jittered only after a frame the pass ran in, so a frame without it (no
+-      // scene, the upscaler not ready yet) never shows the shake.
+-      frame.armed = frame.mode == TaaMode::kFsr && taa_last_done_ && TaaReady() && debug != 2;
+-    }
+-    if (frame.armed) {
+-      // FSR's phase count: 8 x (output / render)^2.
+-      float scale = taa_up_.render_width ? float(taa_up_.out_width) / float(taa_up_.render_width)
+-                                         : 1.0f;
+-      uint32_t phases = std::max(kTaaJitterPhases, uint32_t(std::ceil(8.0f * scale * scale)));
+-      uint32_t phase = taa_jitter_index_++ % phases + 1;
+-      frame.jitter[0] = TaaHalton(phase, 2) - 0.5f;
+-      frame.jitter[1] = TaaHalton(phase, 3) - 0.5f;
+     }
+   }
+   taa_frame_ = frame;

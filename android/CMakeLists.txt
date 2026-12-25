@@ -16,6 +16,7 @@ set(MCLA_SOURCES
     src/frame_timing.cpp
     src/fps_counter.cpp
     src/fps_overlay.cpp
+    src/dynamic_resolution.cpp
     src/render_perf.cpp
     src/perf_options.cpp
     src/poll_wait.cpp
