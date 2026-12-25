@@ -71,14 +71,10 @@ REXCVAR_DEFINE_BOOL(mcla_vulkan_depth_convert, false, "MCLA",
                     "(fork issue 11) no longer needs it: the SDK's vulkan_odepth_float24_scale fixes "
                     "it (next start)")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
-#if REX_PLATFORM_ANDROID
 REXCVAR_DEFINE_STRING(mcla_anti_aliasing, "off", "MCLA",
-#else
-REXCVAR_DEFINE_STRING(mcla_anti_aliasing, "msaa", "MCLA",
-#endif
                       "Anti-aliasing:\n"
-                      " off: none (default on Android mobile GPUs)\n"
-                      " msaa: the game's own 2x multisampling (default on desktop)\n"
+                      " off: none (default on Android)\n"
+                      " msaa: the game's own 2x multisampling\n"
                       " fsr: AMD FSR 3.1, temporal (no MSAA), at native resolution or, with mcla_upscaling,\n"
                       "       drawing the scene smaller and upscaling it")
     .allowed({"off", "msaa", "fsr"});
@@ -331,14 +327,6 @@ std::string AntiAliasing() {
         REXLOG_WARN("perf options: FSR is unavailable here; MSAA is used instead");
       }
     }
-#if REX_PLATFORM_PS5
-    // The console's device got FSR's features for this choice (main_ps5.cpp).
-    static bool fell_back = false;
-    if (!fell_back && rex::cvar::GetFlagByName("temporal_aa_available") == "no") {
-      fell_back = true;
-      MclaFallBackFromFsr();
-    }
-#endif
     return "msaa";
   }
   return anti_aliasing;
@@ -586,9 +574,6 @@ void MclaApplyPreset() {
   // (seen by the fork's owner in a smoke run), for 0.3 to 1.1 ms on the Radeon.
   constexpr std::pair<const char*, const char*> kLow[] = {
       {"mcla_anti_aliasing", "off"},
-#if !REX_PLATFORM_ANDROID
-      {"mcla_env_map_interval", "4"},
-#endif
       {"mcla_fullscreen_blur", "false"},
   };
   constexpr std::pair<const char*, const char*> kLowest[] = {

@@ -1126,13 +1126,12 @@ void MclaApp::ApplyPcDefaults() {
       {"shared_memory_hot_page_ms", "10000"},
       {"edram_tiles", "4096"},
       {"render_target_max_height", "1024"},
-#if REX_PLATFORM_ANDROID
-      // Aggressive UMA LPDDR trim + bilinear/trilinear default for mobile TBDR GPUs
+      // Aggressive UMA LPDDR trim + bilinear/trilinear default for Android TBDR GPUs
       // (DXT textures decompress to RGBA8, so AF>1 multiplies memory bandwidth).
       {"render_target_trim_seconds", "20"},
       {"gpu_memory_pressure_percent", "80"},
       {"anisotropic_override", "0"},
-      // Mobile TBDR pacing & shader-compile stall elimination:
+      // TBDR pacing & shader-compile stall elimination:
       // - Keep FIFO vsync (mailbox spun the presenter at 200-400 FPS on Mali).
       // - Never stall 440+ ms synchronously inside occlusion query pipeline compiles.
       // - Allow MCLA invalid fetch constants so draws are not dropped/broken.
@@ -1155,8 +1154,8 @@ void MclaApp::ApplyPcDefaults() {
       {"vulkan_mobile_spirv_opt", "true"},
       {"vulkan_mobile_fp16_spirv", "false"},
       {"vulkan_clamp_7e3_outputs", "true"},
-      // Mobile TBDR profile: preserve city/car shadows and car-paint envmap accuracy while
-      // trimming unscaled full-res blur, distant foliage shadow passes, and early LODs.
+      // Preserve city/car shadows and car-paint envmap accuracy while trimming
+      // unscaled full-res blur, distant foliage shadow passes, and early LODs.
       {"mcla_foliage_shadows", "false"},
       {"mcla_fullscreen_blur", "false"},
       {"mcla_poll_wait", "true"},
@@ -1167,17 +1166,10 @@ void MclaApp::ApplyPcDefaults() {
       {"mcla_traffic_lod", "0.65"},
       {"mcla_pedestrians", "1.0"},
       {"mcla_parked_cars", "1.0"},
-#else
-      {"render_target_trim_seconds", "60"},
-      {"gpu_memory_pressure_percent", "90"},
-      {"anisotropic_override", "5"},
-#endif
-#if REX_PLATFORM_ANDROID
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
       {"vulkan_pipeline_cache_file", "true"},
-      // Dynamic 3D scene resolution (20%-100%) adapts automatically on mobile GPUs
-      // while preserving full shadows, foliage, and city/traffic LOD accuracy.
+      // Dynamic 3D scene resolution (20%-100%) adapts automatically at runtime.
       {"mcla_dynamic_resolution", "true"},
       {"mcla_dynamic_res_min", "20"},
       {"mcla_dynamic_res_max", "100"},
@@ -1186,11 +1178,6 @@ void MclaApp::ApplyPcDefaults() {
       // the experimental 644-line mode repeatedly faulted during loading;
       // forcing 720 in mcla.toml allowed gameplay to start.
       {"mcla_render_height", "720"},
-#endif
-#if REX_PLATFORM_WIN32
-      {"d3d12_hoist_shared_memory_uploads", "true"},
-      {"hdr", "auto"},
-#endif
   };
   for (const auto& [name, value] : kDefaults) {
     const bool user_set = rex::cvar::GetFlagSource(name) != rex::cvar::Source::kDefault;

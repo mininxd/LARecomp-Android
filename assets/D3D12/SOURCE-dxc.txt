@@ -1,7 +1,0 @@
-DirectX Shader Compiler (dxcompiler.dll, dxil.dll) 1.10.2611.19 (release v1.10.2611)
-https://github.com/microsoft/DirectXShaderCompiler/releases/tag/v1.10.2611
-Taken unchanged from dxc_2026_11_26.zip, bin/x64; Authenticode-signed by Microsoft Corporation.
-sha256 dxcompiler.dll 518CCA724267F5D89E1AB5610B70CDCB29311ED65BB9F20CE956F451E7245238
-sha256 dxil.dll       5F85C590A2580C261C8969D1667B8FFEB9BD4BB4E983E067EC880AE4E7039B85
-Licences: LICENSE-LLVM.txt and LICENCE-MIT.txt (dxcompiler.dll), LICENSE-MS.txt (dxil.dll).
-LARecomp uses them to build its shader packs from the player's game files on first start.
