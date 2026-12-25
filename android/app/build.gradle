@@ -43,7 +43,7 @@ def signingPassword = (System.getenv("MCLA_SIGNING_PASSWORD")
 def signingKeystoreB64 = System.getenv("MCLA_SIGNING_KEYSTORE") ?: ""
 File resolvedKeystore = null
 if (signingKeystoreB64) {
-    def decodedKeystore = new File(buildDir, "signing/mcla-release.jks")
+    def decodedKeystore = layout.buildDirectory.file("signing/mcla-release.jks").get().asFile
     decodedKeystore.parentFile.mkdirs()
     decodedKeystore.bytes = Base64.mimeDecoder.decode(signingKeystoreB64.trim())
     resolvedKeystore = decodedKeystore
@@ -96,9 +96,9 @@ android {
     buildTypes {
         release {
             minifyEnabled false
-            signingConfig (resolvedKeystore != null && signingPassword)
+            signingConfig((resolvedKeystore != null && signingPassword)
                     ? signingConfigs.release
-                    : signingConfigs.debug
+                    : signingConfigs.debug)
         }
         debug {
             externalNativeBuild {
