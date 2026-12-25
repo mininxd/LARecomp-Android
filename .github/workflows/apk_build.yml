@@ -81,7 +81,8 @@ jobs:
             rexglue-android-async-startup.patch \
             rexglue-android-fast-io.patch \
             rexglue-vulkan-rt-7e3-clamp.patch \
-            rexglue-android-render-diagnostics.patch; do
+            rexglue-android-render-diagnostics.patch \
+            rexglue-android-pipeline-demand.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 

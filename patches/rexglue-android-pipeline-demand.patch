@@ -1,0 +1,265 @@
+diff --git a/include/rex/graphics/vulkan/pipeline_cache.h b/include/rex/graphics/vulkan/pipeline_cache.h
+index 37cd672..dbd54df 100644
+--- a/include/rex/graphics/vulkan/pipeline_cache.h
++++ b/include/rex/graphics/vulkan/pipeline_cache.h
+@@ -251,6 +251,9 @@ class VulkanPipelineCache {
+     // destroyed by it while the pipeline cache is active.
+     std::atomic<const PipelineLayoutProvider*> pipeline_layout{nullptr};
+     std::atomic<bool> is_placeholder{false};
++    // Queued during startup storage warmup and not yet claimed by a worker or draw.
++    std::atomic<bool> queued_for_startup_warm{false};
++    std::atomic<bool> creation_claimed{false};
+     // Queued for asynchronous creation without a placeholder pipeline, and the
+     // creation has failed - draws with it stay left out.
+     std::atomic<bool> async_creation_failed{false};
+@@ -261,6 +264,8 @@ class VulkanPipelineCache {
+         : pipeline(other.pipeline.load(std::memory_order_acquire)),
+           pipeline_layout(other.pipeline_layout.load(std::memory_order_acquire)),
+           is_placeholder(other.is_placeholder.load(std::memory_order_acquire)),
++          queued_for_startup_warm(other.queued_for_startup_warm.load(std::memory_order_acquire)),
++          creation_claimed(other.creation_claimed.load(std::memory_order_acquire)),
+           async_creation_failed(other.async_creation_failed.load(std::memory_order_acquire)) {}
+     Pipeline& operator=(const Pipeline& other) {
+       if (this == &other) {
+@@ -271,6 +276,10 @@ class VulkanPipelineCache {
+                             std::memory_order_release);
+       is_placeholder.store(other.is_placeholder.load(std::memory_order_acquire),
+                            std::memory_order_release);
++      queued_for_startup_warm.store(other.queued_for_startup_warm.load(std::memory_order_acquire),
++                                    std::memory_order_release);
++      creation_claimed.store(other.creation_claimed.load(std::memory_order_acquire),
++                             std::memory_order_release);
+       async_creation_failed.store(other.async_creation_failed.load(std::memory_order_acquire),
+                                   std::memory_order_release);
+       return *this;
+@@ -511,6 +520,8 @@ class VulkanPipelineCache {
+   // Notified (after creation_request_lock_ has been taken and released) when a
+   // creation thread has finished a pipeline.
+   std::condition_variable async_creation_done_cond_;
++  // Live draw misses jump ahead of the startup warmup backlog.
++  std::deque<PipelineCreationArguments> urgent_creation_queue_;
+   std::priority_queue<PipelineCreationArguments, std::vector<PipelineCreationArguments>,
+                       PipelineCreationArgumentsPriorityComparator>
+       creation_queue_;
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 7bc7a44..521c910 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -425,9 +425,9 @@ bool VulkanPipelineCache::Initialize() {
+     size_t creation_thread_count;
+     if (REXCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
+ #if REX_PLATFORM_ANDROID
+-      // Mobile big.LITTLE CPUs stall guest PPC threads and throttle thermals if
+-      // 75% of logical cores compile Vulkan pipelines in parallel.
+-      creation_thread_count = std::clamp(logical_processor_count / 3, uint32_t(1), uint32_t(3));
++      // Use half the cores (clamped 2..4) so async pipeline compilation drains
++      // rapidly on mobile SoCs without starving guest PPC or render threads.
++      creation_thread_count = std::clamp(logical_processor_count / 2, uint32_t(2), uint32_t(4));
+ #else
+       creation_thread_count = std::max(logical_processor_count * 3 / 4, uint32_t(1));
+ #endif
+@@ -793,7 +793,7 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+     if (REXCVAR_GET(vulkan_pipeline_creation_threads) < 0) {
+ #if REX_PLATFORM_ANDROID
+       translation_thread_count =
+-          std::clamp(translation_processor_count / 3, uint32_t(1), uint32_t(3));
++          std::clamp(translation_processor_count / 2, uint32_t(2), uint32_t(4));
+ #else
+       translation_thread_count = std::max(translation_processor_count * 3 / 4, uint32_t(1));
+ #endif
+@@ -947,6 +947,8 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+           break;
+         }
+         attempted_sync[creation_index] = 1;
++        pipeline_creations[creation_index].pipeline->second.creation_claimed.store(
++            true, std::memory_order_release);
+         const bool created = EnsurePipelineCreated(pipeline_creations[creation_index]);
+         if (created) {
+           created_pipeline_count.fetch_add(1);
+@@ -978,6 +980,8 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+       for (size_t i = 0; i < pipeline_creations.size(); ++i) {
+         if (attempted_sync[i]) continue;
+         PipelineCreationArguments args = pipeline_creations[i];
++        args.pipeline->second.queued_for_startup_warm.store(true, std::memory_order_release);
++        args.pipeline->second.creation_claimed.store(false, std::memory_order_release);
+         args.pipeline->second.is_placeholder.store(true, std::memory_order_release);
+         creation_queue_.push(args);
+         ++queued_async;
+@@ -1205,6 +1209,7 @@ void VulkanPipelineCache::Shutdown() {
+   }
+   {
+     std::lock_guard<std::mutex> lock(creation_request_lock_);
++    urgent_creation_queue_.clear();
+     while (!creation_queue_.empty()) {
+       creation_queue_.pop();
+     }
+@@ -1550,15 +1555,30 @@ bool VulkanPipelineCache::ConfigurePipeline(
+     bool found_is_placeholder = it->second.is_placeholder.load(std::memory_order_acquire);
+     VkPipeline found_pipeline = it->second.pipeline.load(std::memory_order_acquire);
+     if (found_pipeline == VK_NULL_HANDLE && found_is_placeholder) {
+-      // Being created asynchronously without a placeholder pipeline (or failed
+-      // to be) - the draw is left out.
+-      last_pipeline_ = &*it;
+-      pipeline_out = VK_NULL_HANDLE;
+-      pipeline_layout_out = nullptr;
+-      if (pipeline_handle_out) {
+-        *pipeline_handle_out = &it->second;
++      // If this pipeline was deferred only from startup storage warmup and no
++      // background worker has started compiling it yet, claim and compile it
++      // synchronously now so live menu/intro/scene draws are never dropped behind
++      // hundreds of unrelated background pipelines.
++      if (!it->second.async_creation_failed.load(std::memory_order_acquire) &&
++          it->second.queued_for_startup_warm.load(std::memory_order_acquire) &&
++          !it->second.creation_claimed.exchange(true, std::memory_order_acq_rel)) {
++        PipelineCreationArguments creation_arguments;
++        if (!TryGetPipelineCreationArgumentsForDescription(description, &*it, creation_arguments) ||
++            !EnsurePipelineCreated(creation_arguments)) {
++          it->second.async_creation_failed.store(true, std::memory_order_release);
++          return false;
++        }
++        found_pipeline = it->second.pipeline.load(std::memory_order_acquire);
++      } else {
++        // Being created asynchronously (or failed) - return handle for AwaitAsyncPipeline.
++        last_pipeline_ = &*it;
++        pipeline_out = VK_NULL_HANDLE;
++        pipeline_layout_out = nullptr;
++        if (pipeline_handle_out) {
++          *pipeline_handle_out = &it->second;
++        }
++        return true;
+       }
+-      return true;
+     }
+     if (found_pipeline == VK_NULL_HANDLE) {
+       PipelineCreationArguments creation_arguments;
+@@ -1591,15 +1611,14 @@ bool VulkanPipelineCache::ConfigurePipeline(
+ 
+   bool queued_async_creation = false;
+   if (use_async && !async_placeholders) {
+-    // Draws are left out until their pipeline is ready rather than drawn with a
+-    // placeholder, so don't create one: that would compile the vertex shader
+-    // here, on the GPU command thread, which takes about as long as the real
+-    // pipeline when the driver doesn't have it cached.
++    // Live misses go into the urgent queue ahead of any startup warmup backlog.
+     creation_arguments_real.priority = async_priority;
++    pipeline.second.queued_for_startup_warm.store(false, std::memory_order_release);
++    pipeline.second.creation_claimed.store(false, std::memory_order_release);
+     pipeline.second.is_placeholder.store(true, std::memory_order_release);
+     {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+-      creation_queue_.push(creation_arguments_real);
++      urgent_creation_queue_.push_back(creation_arguments_real);
+     }
+     creation_request_cond_.notify_one();
+     queued_async_creation = true;
+@@ -1677,7 +1696,8 @@ bool VulkanPipelineCache::IsCreatingPipelines() const {
+   if (creation_threads_.empty()) {
+     return startup_loading_;
+   }
+-  return startup_loading_ || !creation_queue_.empty() || creation_threads_busy_ != 0;
++  return startup_loading_ || !urgent_creation_queue_.empty() || !creation_queue_.empty() ||
++         creation_threads_busy_ != 0;
+ }
+ 
+ void VulkanPipelineCache::GetPipelineAndLayoutByHandle(
+@@ -3951,8 +3971,19 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+   VkPipeline pipeline;
++  const auto create_start = std::chrono::steady_clock::now();
+   VkResult create_result = dfn.vkCreateGraphicsPipelines(device, vk_pipeline_cache_, 1,
+                                                          &pipeline_create_info, nullptr, &pipeline);
++  const auto create_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                             std::chrono::steady_clock::now() - create_start)
++                             .count();
++  if (create_ms >= 500) {
++    uint64_t ps_hash = creation_arguments.pixel_shader
++                           ? creation_arguments.pixel_shader->shader().ucode_data_hash()
++                           : 0;
++    REXGPU_WARN("[DIAG] Slow pipeline compile: {} ms (vs={:016X}, ps={:016X})", create_ms,
++                creation_arguments.vertex_shader->shader().ucode_data_hash(), ps_hash);
++  }
+   if (create_result != VK_SUCCESS) {
+     uint64_t ps_hash = creation_arguments.pixel_shader
+                            ? creation_arguments.pixel_shader->shader().ucode_data_hash()
+@@ -4001,16 +4032,16 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+ 
+ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+ #if REX_PLATFORM_ANDROID
+-  // Pipeline compilation is background work. Lower this thread's priority so
+-  // a burst of new pipelines (a car loading, for example) doesn't take the CPU
+-  // from the game and render threads; the compiler still uses idle cores.
+-  setpriority(PRIO_PROCESS, 0, 10);
++  // Pipeline compilation is background work, but keep nice moderate so live
++  // urgent pipelines aren't starved for tens of seconds under scheduler load.
++  setpriority(PRIO_PROCESS, 0, 4);
+ #endif
+   while (true) {
+     PipelineCreationArguments creation_arguments;
+     {
+       std::unique_lock<std::mutex> lock(creation_request_lock_);
+-      if (thread_index >= creation_threads_shutdown_from_ || creation_queue_.empty()) {
++      if (thread_index >= creation_threads_shutdown_from_ ||
++          (urgent_creation_queue_.empty() && creation_queue_.empty())) {
+         if (creation_completion_set_event_ && creation_threads_busy_ == 0) {
+           creation_completion_set_event_ = false;
+           creation_completion_event_->Set();
+@@ -4021,11 +4052,29 @@ void VulkanPipelineCache::CreationThread(size_t thread_index) {
+         creation_request_cond_.wait(lock);
+         continue;
+       }
+-      creation_arguments = creation_queue_.top();
+-      creation_queue_.pop();
++      if (!urgent_creation_queue_.empty()) {
++        creation_arguments = urgent_creation_queue_.front();
++        urgent_creation_queue_.pop_front();
++      } else {
++        creation_arguments = creation_queue_.top();
++        creation_queue_.pop();
++      }
+       ++creation_threads_busy_;
+     }
+ 
++    if (creation_arguments.pipeline->second.queued_for_startup_warm.load(
++            std::memory_order_acquire) &&
++        creation_arguments.pipeline->second.creation_claimed.exchange(
++            true, std::memory_order_acq_rel)) {
++      {
++        std::lock_guard<std::mutex> lock(creation_request_lock_);
++        --creation_threads_busy_;
++      }
++      async_creation_done_cond_.notify_all();
++      continue;
++    }
++    creation_arguments.pipeline->second.creation_claimed.store(true, std::memory_order_release);
++
+     bool created = EnsurePipelineCreated(creation_arguments);
+     if (!created) {
+       bool has_placeholder =
+@@ -4071,12 +4120,23 @@ void VulkanPipelineCache::CreateQueuedPipelinesOnProcessorThread() {
+     PipelineCreationArguments creation_arguments;
+     {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+-      if (creation_queue_.empty()) {
++      if (!urgent_creation_queue_.empty()) {
++        creation_arguments = urgent_creation_queue_.front();
++        urgent_creation_queue_.pop_front();
++      } else if (!creation_queue_.empty()) {
++        creation_arguments = creation_queue_.top();
++        creation_queue_.pop();
++      } else {
+         break;
+       }
+-      creation_arguments = creation_queue_.top();
+-      creation_queue_.pop();
+     }
++    if (creation_arguments.pipeline->second.queued_for_startup_warm.load(
++            std::memory_order_acquire) &&
++        creation_arguments.pipeline->second.creation_claimed.exchange(
++            true, std::memory_order_acq_rel)) {
++      continue;
++    }
++    creation_arguments.pipeline->second.creation_claimed.store(true, std::memory_order_release);
+     bool created = EnsurePipelineCreated(creation_arguments);
+     if (!created) {
+       bool has_placeholder =

@@ -94,7 +94,21 @@ std::string ReadAscii(const uint8_t* base, rex::memory::Memory* mem, uint32_t ea
 }
 
 bool IsDevDriveProbe(const std::string& path) {
-  return path.size() >= 2 && (path[0] == 't' || path[0] == 'T') && path[1] == ':';
+  if (path.size() >= 2 && (path[0] == 't' || path[0] == 'T') && path[1] == ':') {
+    return true;
+  }
+  // Retail MCLA probes unshipped .dcl shader source declarations and test_*.loc files
+  // hundreds of times during startup/menu init; skip them to avoid FUSE fflush floods.
+  if (path.find("/dcl/") != std::string::npos || path.find("\\dcl\\") != std::string::npos) {
+    return true;
+  }
+  if (path.size() >= 4 && path.compare(path.size() - 4, 4, ".dcl") == 0) {
+    return true;
+  }
+  if (path.find("tune/race/test_") != std::string::npos) {
+    return true;
+  }
+  return false;
 }
 
 // --- Car damage texture tracking (mcVertDamageTexture) -----------------------
@@ -202,6 +216,7 @@ extern "C" REX_FUNC(sub_821D2378) {
 
 extern "C" REX_FUNC(sub_821BCE68) {
   const uint32_t path_ea = ctx.r3.u32;
+  const uint32_t caller_lr = static_cast<uint32_t>(ctx.lr);
   __imp__sub_821BCE68(ctx, base);
   if (ctx.r3.s32 == -1) {
     rex::memory::Memory* mem = nullptr;
@@ -209,13 +224,15 @@ extern "C" REX_FUNC(sub_821BCE68) {
     const std::string path = ReadAscii(cur_base, mem, path_ea, 256);
     if (!path.empty() && !IsDevDriveProbe(path)) {
       mcla::logx::WriteObject(mcla::logx::ObjSeverity::Error, "VFS",
-                              "pgStreamer::Open failed (missing stream): '%s'", path.c_str());
+                              "pgStreamer::Open failed (missing stream, lr=0x%08X): '%s'",
+                              caller_lr, path.c_str());
     }
   }
 }
 
 extern "C" REX_FUNC(sub_821BDF20) {
   const uint32_t path_ea = ctx.r3.u32;
+  const uint32_t caller_lr = static_cast<uint32_t>(ctx.lr);
   __imp__sub_821BDF20(ctx, base);
   if (ctx.r3.u32 == 0) {
     rex::memory::Memory* mem = nullptr;
@@ -223,7 +240,8 @@ extern "C" REX_FUNC(sub_821BDF20) {
     const std::string path = ReadAscii(cur_base, mem, path_ea, 256);
     if (!path.empty() && !IsDevDriveProbe(path)) {
       mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "VFS",
-                              "fiDevice::Open failed (missing file): '%s'", path.c_str());
+                              "fiDevice::Open failed (missing file, lr=0x%08X): '%s'",
+                              caller_lr, path.c_str());
     }
   }
 }
