@@ -1,0 +1,107 @@
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 6e79bbb8..7bc7a444 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -99,6 +99,13 @@ REXCVAR_DEFINE_BOOL(vulkan_occlusion_query_async_pipelines, false, "GPU/Vulkan",
+                     "query counts them as hidden)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+ 
++REXCVAR_DEFINE_UINT32(vulkan_startup_pipeline_warm_budget_ms, REX_PLATFORM_ANDROID ? 1200 : 0,
++                      "GPU/Vulkan",
++                      "Maximum time in milliseconds spent compiling stored pipelines synchronously "
++                      "at startup before handing remaining pipelines to background workers (0 = "
++                      "unlimited)")
++    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
++
+ REXCVAR_DEFINE_BOOL(vulkan_tessellation_wireframe, false, "GPU/Vulkan",
+                     "Render tessellation as wireframe")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+@@ -914,15 +921,32 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+ 
+     std::atomic<size_t> next_creation_index(0);
+     std::atomic<size_t> created_pipeline_count(0);
++    const uint32_t warm_budget_ms =
++        (blocking && !creation_threads_.empty() && REXCVAR_GET(async_shader_compilation) &&
++         !REXCVAR_GET(shader_storage_progress))
++            ? REXCVAR_GET(vulkan_startup_pipeline_warm_budget_ms)
++            : 0;
++    const auto warm_start = std::chrono::steady_clock::now();
++    std::vector<uint8_t> attempted_sync(pipeline_creations.size(), 0);
+     // Progress lines for a front end (shader_storage_progress).
+     ShaderStorageProgress progress(pipeline_creations.size());
+     auto creation_worker = [this, &pipeline_creations, &next_creation_index,
+-                            &created_pipeline_count, &progress]() {
++                            &created_pipeline_count, &progress, &attempted_sync, warm_budget_ms,
++                            warm_start]() {
+       while (true) {
++        if (warm_budget_ms) {
++          const auto elapsed_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
++                                      std::chrono::steady_clock::now() - warm_start)
++                                      .count();
++          if (elapsed_ms >= warm_budget_ms) {
++            break;
++          }
++        }
+         size_t creation_index = next_creation_index.fetch_add(1);
+         if (creation_index >= pipeline_creations.size()) {
+           break;
+         }
++        attempted_sync[creation_index] = 1;
+         const bool created = EnsurePipelineCreated(pipeline_creations[creation_index]);
+         if (created) {
+           created_pipeline_count.fetch_add(1);
+@@ -948,9 +972,30 @@ void VulkanPipelineCache::InitializeShaderStorage(const std::filesystem::path& c
+       }
+     }
+ 
++    size_t queued_async = 0;
++    if (warm_budget_ms && !creation_threads_.empty()) {
++      std::lock_guard<std::mutex> lock(creation_request_lock_);
++      for (size_t i = 0; i < pipeline_creations.size(); ++i) {
++        if (attempted_sync[i]) continue;
++        PipelineCreationArguments args = pipeline_creations[i];
++        args.pipeline->second.is_placeholder.store(true, std::memory_order_release);
++        creation_queue_.push(args);
++        ++queued_async;
++      }
++      if (queued_async) {
++        creation_request_cond_.notify_all();
++      }
++    }
++
+     progress.Finish();
+-    REXGPU_INFO("Created {} graphics pipelines from Vulkan storage ({} requested)",
+-                created_pipeline_count.load(), pipeline_creations.size());
++    REXGPU_INFO(
++        "Created {} graphics pipelines from Vulkan storage in {} ms ({} requested, {} queued "
++        "async)",
++        created_pipeline_count.load(),
++        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() -
++                                                              warm_start)
++            .count(),
++        pipeline_creations.size(), queued_async);
+     storage_report_created_ = created_pipeline_count.load();
+     {
+       std::lock_guard<std::mutex> lock(creation_request_lock_);
+@@ -1082,12 +1127,21 @@ void VulkanPipelineCache::EndSubmission() {
+     auto now = std::chrono::steady_clock::now();
+     uint64_t last_creation_us =
+         vk_pipeline_cache_last_creation_us_.load(std::memory_order_relaxed);
++#if REX_PLATFORM_ANDROID
++    bool idle =
++        !last_creation_us ||
++        now - std::chrono::steady_clock::time_point(std::chrono::microseconds(last_creation_us)) >=
++            std::chrono::seconds(1);
++    if (idle && !IsCreatingPipelines() &&
++        now - vk_pipeline_cache_save_requested_ >= std::chrono::seconds(5)) {
++#else
+     bool idle =
+         !last_creation_us ||
+         now - std::chrono::steady_clock::time_point(std::chrono::microseconds(last_creation_us)) >=
+             std::chrono::seconds(2);
+     if (idle && !IsCreatingPipelines() &&
+         now - vk_pipeline_cache_save_requested_ >= std::chrono::seconds(10)) {
++#endif
+       vk_pipeline_cache_save_requested_ = now;
+       {
+         std::lock_guard<std::mutex> lock(storage_write_request_lock_);

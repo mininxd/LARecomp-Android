@@ -56,6 +56,16 @@ clean checkout:
     (25%–100%) to ReXGlue's squeezed scene rendering + direct resolve stretch
     path without requiring FSR or Vulkan 1.3, keeping HUD/menus at native size
     while scaling 3D gameplay resolution dynamically.
+15. `rexglue-android-fp16-spirv.patch` — add safe FP16 `RelaxedPrecision` ALU
+    decorations to fragment shaders in `spirv_mobile_opt` while protecting UVs,
+    derivatives, depth writes, and divisions at FP32.
+16. `rexglue-android-async-startup.patch` — bound synchronous startup warmup of
+    stored pipelines (`vulkan_startup_pipeline_warm_budget_ms`, default 1200 ms on
+    Android) and compile remaining stored pipelines asynchronously in background
+    workers; persist `vk_pipeline_cache_` on a shorter mobile idle interval.
+17. `rexglue-android-fast-io.patch` — add `POSIX_FADV_WILLNEED` header readahead
+    and a 16x64 KiB read-only block cache in `PosixFileHandle` to cut Android FUSE
+    syscall overhead on `.rpf` archive reads.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

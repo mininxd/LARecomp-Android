@@ -1,0 +1,123 @@
+diff --git a/src/core/filesystem_posix.cpp b/src/core/filesystem_posix.cpp
+index 117b4baf..09d1ea35 100644
+--- a/src/core/filesystem_posix.cpp
++++ b/src/core/filesystem_posix.cpp
+@@ -13,7 +13,12 @@
+ #include <stdio.h>
+ #include <string.h>
+ 
++#include <algorithm>
++#include <array>
+ #include <iostream>
++#include <memory>
++#include <mutex>
++#include <vector>
+ 
+ #include <fcntl.h>
+ #include <sys/stat.h>
+@@ -202,20 +207,65 @@ bool CreateEmptyFile(const std::filesystem::path& path) {
+ 
+ class PosixFileHandle : public FileHandle {
+  public:
+-  PosixFileHandle(std::filesystem::path path, int handle)
+-      : FileHandle(std::move(path)), handle_(handle) {}
++  PosixFileHandle(std::filesystem::path path, int handle, bool read_only)
++      : FileHandle(std::move(path)), handle_(handle), read_only_(read_only) {}
+   ~PosixFileHandle() override {
+     close(handle_);
+     handle_ = -1;
+   }
+   bool Read(size_t file_offset, void* buffer, size_t buffer_length,
+             size_t* out_bytes_read) override {
+-    ssize_t out = pread(handle_, buffer, buffer_length, file_offset);
+-    if (out < 0) {
++    if (!buffer_length) {
+       *out_bytes_read = 0;
+-      return false;
++      return true;
++    }
++    if (!read_only_ || buffer_length > kBlockSize) {
++      ssize_t out = pread(handle_, buffer, buffer_length, file_offset);
++      if (out < 0) {
++        *out_bytes_read = 0;
++        return false;
++      }
++      *out_bytes_read = static_cast<size_t>(out);
++      return true;
++    }
++    // Cache aligned 64 KiB read-only blocks to eliminate Android FUSE syscall overhead on
++    // repeated small TOC/metadata reads inside large RPF packs.
++    std::lock_guard<std::mutex> lock(cache_mutex_);
++    if (!cache_) {
++      cache_ = std::make_unique<std::array<CacheSlot, kCacheSlots>>();
+     }
+-    *out_bytes_read = static_cast<size_t>(out);
++    size_t copied = 0;
++    uint8_t* dst = static_cast<uint8_t*>(buffer);
++    while (copied < buffer_length) {
++      const size_t pos = file_offset + copied;
++      const size_t block_base = pos & ~(kBlockSize - 1);
++      const size_t block_idx = (block_base / kBlockSize) % kCacheSlots;
++      CacheSlot& slot = (*cache_)[block_idx];
++      if (!slot.valid || slot.offset != block_base) {
++        if (slot.data.size() != kBlockSize) {
++          slot.data.resize(kBlockSize);
++        }
++        const ssize_t n = pread(handle_, slot.data.data(), kBlockSize, block_base);
++        if (n < 0) {
++          *out_bytes_read = copied;
++          return copied > 0;
++        }
++        slot.offset = block_base;
++        slot.size = static_cast<size_t>(n);
++        slot.valid = true;
++      }
++      const size_t in_block = pos - block_base;
++      if (in_block >= slot.size) {
++        break;
++      }
++      const size_t take = std::min(buffer_length - copied, slot.size - in_block);
++      std::memcpy(dst + copied, slot.data.data() + in_block, take);
++      copied += take;
++      if (slot.size < kBlockSize) {
++        break;
++      }
++    }
++    *out_bytes_read = copied;
+     return true;
+   }
+   bool Write(size_t file_offset, const void* buffer, size_t buffer_length,
+@@ -232,7 +282,18 @@ class PosixFileHandle : public FileHandle {
+   void Flush() override { fsync(handle_); }
+ 
+  private:
++  static constexpr size_t kBlockSize = 65536;
++  static constexpr size_t kCacheSlots = 16;
++  struct CacheSlot {
++    size_t offset = 0;
++    size_t size = 0;
++    bool valid = false;
++    std::vector<uint8_t> data;
++  };
+   int handle_ = -1;
++  bool read_only_ = false;
++  std::mutex cache_mutex_;
++  std::unique_ptr<std::array<CacheSlot, kCacheSlots>> cache_;
+ };
+ 
+ std::unique_ptr<FileHandle> FileHandle::OpenExisting(const std::filesystem::path& path,
+@@ -265,7 +326,13 @@ std::unique_ptr<FileHandle> FileHandle::OpenExisting(const std::filesystem::path
+     // TODO(benvanik): pick correct response.
+     return nullptr;
+   }
+-  return std::make_unique<PosixFileHandle>(path, handle);
++  const bool read_only = !want_write && open_access == O_RDONLY;
++#if !defined(__APPLE__) && !REX_PLATFORM_PS5
++  if (read_only) {
++    posix_fadvise(handle, 0, 262144, POSIX_FADV_WILLNEED);
++  }
++#endif
++  return std::make_unique<PosixFileHandle>(path, handle, read_only);
+ }
+ 
+ bool GetInfo(const std::filesystem::path& path, FileInfo* out_info) {
