@@ -41,6 +41,7 @@ set(MCLA_SOURCES
     src/inflate_fast.cpp
     src/job_workers.cpp
     src/freed_textures.cpp
+    src/object_diagnostics.cpp
 )
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)

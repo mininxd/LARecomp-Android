@@ -7,6 +7,7 @@
 // in a frame, and these are the game's own ways of asking for fewer.
 
 #include "generated/default/mcla_init.h"
+#include "android_log.h"
 
 #include <atomic>
 #include <chrono>
@@ -720,15 +721,21 @@ bool mcla_impostor_search_guard(PPCRegister& r3) {
   }
   const uint32_t manager = r3.u32;
   if (!manager) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "WORLD",
+                            "impostor search skipped: null impostor manager");
     return true;
   }
   const uint32_t array = Read32(base, manager + 16);
   if (!array) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "WORLD",
+                            "impostor search skipped: null impostor array");
     return true;
   }
   const uint32_t count = (uint32_t(base[array + 12]) << 8) | base[array + 13];
   const uint32_t entries = Read32(base, array + 8);
   if (!count || !entries) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "WORLD",
+                            "impostor search skipped: empty slot table (count=%u)", count);
     return true;
   }
   // The search wants an entry with both of these set; let it run only if

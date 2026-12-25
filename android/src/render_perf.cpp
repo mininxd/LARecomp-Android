@@ -298,6 +298,12 @@ bool mcla_edram_limit(PPCRegister& r3, PPCRegister& r30, PPCRegister& r11) {
   }
   // The console's check unless the GPU emulates a larger EDRAM.
   const uint32_t host_tiles = HostEdramTiles();
+  if (r11.u32 > 0x800 && host_tiles > 0x800 && r3.u32 < host_tiles && r11.u32 <= host_tiles) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Warn, "RENDER",
+                            "EDRAM surface base=%u size=%u end=%u exceeds 2048 console tiles (host=%u)",
+                            r3.u32, r30.u32, r11.u32, host_tiles);
+    return true;
+  }
   return host_tiles > 0x800 && r3.u32 < host_tiles && r11.u32 <= host_tiles;
 }
 
