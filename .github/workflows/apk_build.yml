@@ -18,7 +18,7 @@ concurrency:
 jobs:
   apk:
     name: Build MCLA for Android ARM64
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
       ANDROID_NDK_VERSION: 28.2.13676358
