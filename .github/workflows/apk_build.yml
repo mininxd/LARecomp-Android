@@ -149,7 +149,6 @@ jobs:
         if: success()
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
-          ARTIFACT_URL: ${{ steps.upload_apk.outputs.artifact-url }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
           COMMIT_SHA: ${{ github.sha }}
           BRANCH_NAME: ${{ github.ref_name }}
@@ -161,15 +160,14 @@ jobs:
             exit 0
           fi
           NOTE="$(git log -1 --pretty=%s)"
-          DOWNLOAD_URL="${ARTIFACT_URL:-$RUN_URL}"
-          export NOTE DOWNLOAD_URL COMMIT_SHORT="${COMMIT_SHA:0:7}"
+          export NOTE RUN_URL COMMIT_SHORT="${COMMIT_SHA:0:7}"
           python3 - <<'PY' > "$RUNNER_TEMP/discord_payload.json"
           import json, os
           content = (
               f"### MCLA-Android • Build #{os.environ['RUN_NUMBER']}\n"
               f"- **Commit:** `{os.environ['COMMIT_SHORT']}` (`{os.environ['BRANCH_NAME']}`)\n"
               f"- **Note:** {os.environ['NOTE']}\n"
-              f"- **Link:** [Download APK]({os.environ['DOWNLOAD_URL']})"
+              f"- **Link:** [Build run and APK artifact]({os.environ['RUN_URL']})"
           )
           print(json.dumps({"content": content}))
           PY

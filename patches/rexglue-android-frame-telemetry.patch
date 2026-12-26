@@ -376,16 +376,17 @@ index 951f2a6..73f62a7 100644
      for (VkSemaphore semaphore : current_submission_wait_semaphores_) {
        submissions_in_flight_semaphores_.emplace_back(submission_current, semaphore);
 diff --git a/src/graphics/vulkan/graphics_system.cpp b/src/graphics/vulkan/graphics_system.cpp
-index f41c4d5..574df65 100644
+index 8e04b31..eeef69e 100644
 --- a/src/graphics/vulkan/graphics_system.cpp
 +++ b/src/graphics/vulkan/graphics_system.cpp
-@@ -30,6 +30,9 @@ void VulkanGraphicsSystem::GetPerformanceCounters(
-   if (auto* processor = dynamic_cast<VulkanCommandProcessor*>(command_processor())) {
-     processor->GetPipelineCreationStats(out.pipeline_queue_depth, out.pipelines_created,
-                                         out.pipeline_create_us);
+@@ -27,4 +27,9 @@ void VulkanGraphicsSystem::GetPerformanceCounters(
+ void VulkanGraphicsSystem::GetPerformanceCounters(
+     ::rex::system::GpuPerformanceCounters& out) const {
+   GetVulkanPerformanceCounters(out);
++  if (auto* processor = dynamic_cast<VulkanCommandProcessor*>(command_processor())) {
 +    processor->GetSceneResolution(out.scene_render_width, out.scene_render_height,
 +                                  out.scene_output_width, out.scene_output_height,
 +                                  out.scene_scale_percent);
-   }
++  }
  }
  
