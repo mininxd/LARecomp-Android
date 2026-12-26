@@ -39,13 +39,18 @@
 // on this thread would make the same call in the same state.
 
 #include "generated/default/mcla_init.h"
+#include "android_log.h"
 #include "android_threads.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
 #include <mutex>
+#include <string>
 #include <thread>
+#include <unordered_map>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -99,6 +104,56 @@ uint32_t g_markers_made_room = 0;
 
 size_t ThisThread() {
   return std::hash<std::thread::id>{}(std::this_thread::get_id());
+}
+
+uint64_t NowMicros() {
+  return uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                      std::chrono::steady_clock::now().time_since_epoch())
+                      .count());
+}
+
+const char* PhaseName(uint32_t phase) {
+  switch (phase) {
+    case 0x00000002u: return "Reflection";
+    case 0x00000004u: return "EnvMap0";
+    case 0x00000008u: return "EnvMap1";
+    case 0x00000020u: return "SunShadow0";
+    case 0x00000040u: return "SunShadow1";
+    case 0x00000080u: return "SunShadow2";
+    case 0x00000100u: return "SunShadow3";
+    case 0x00000400u: return "NightShadow";
+    case kPhaseScene: return "MainScene";
+    case kPhaseTranslucent: return "Translucent";
+    case kPhaseComposite: return "Composite";
+    case kPhasePost: return "Post";
+    case kPhaseTonemap: return "Tonemap";
+    case kPhaseUI: return "UI";
+    default: return "Other";
+  }
+}
+
+struct PhaseAcc {
+  uint64_t us = 0;
+  uint64_t calls = 0;
+};
+std::mutex g_phase_mu;
+std::unordered_map<uint32_t, PhaseAcc> g_phase_stats;
+uint64_t g_phase_frames = 0;
+uint32_t g_last_active_mask = UINT32_MAX;
+uint32_t g_last_skipped_mask = UINT32_MAX;
+uint32_t g_logged_phase_bits = 0;
+uint32_t g_cur_phase_bit = 0;
+uint64_t g_cur_phase_start_us = 0;
+
+void CloseCurrentPhaseLocked() {
+  if (g_cur_phase_bit != 0 && g_cur_phase_start_us != 0) {
+    const uint64_t dt = NowMicros() - g_cur_phase_start_us;
+    auto& s = g_phase_stats[g_cur_phase_bit];
+    s.us += dt;
+    ++s.calls;
+  }
+  g_cur_phase_bit = 0;
+  g_cur_phase_start_us = 0;
 }
 
 uint32_t LoadBe32(const uint8_t* base, uint32_t address) {
@@ -164,9 +219,37 @@ extern "C" REX_FUNC(sub_822C0980) {
   MclaAspectPhase(base, 0);
   EmitMarker(ctx, base, kFrameBegin, ++g_frame);
   __imp__sub_822C0980(ctx, base);
+  {
+    std::lock_guard<std::mutex> lock(g_phase_mu);
+    CloseCurrentPhaseLocked();
+    ++g_phase_frames;
+  }
   MclaAspectPhase(base, 0);
   EmitMarker(ctx, base, kFrameEnd, g_frame);
 }
+
+namespace mcla {
+bool ConsumeRenderPhaseSummary(std::string& out) {
+  std::lock_guard<std::mutex> lock(g_phase_mu);
+  if (g_phase_stats.empty() && g_phase_frames == 0) {
+    return false;
+  }
+  char buf[512];
+  int pos = std::snprintf(buf, sizeof(buf), "frames=%llu",
+                          static_cast<unsigned long long>(g_phase_frames));
+  const double denom = std::max<uint64_t>(1, g_phase_frames) * 1000.0;
+  for (const auto& kv : g_phase_stats) {
+    if (pos >= int(sizeof(buf)) - 48) break;
+    pos += std::snprintf(buf + pos, sizeof(buf) - size_t(pos), " %s(0x%X)=%.2fms(%llu)",
+                         PhaseName(kv.first), kv.first, double(kv.second.us) / denom,
+                         static_cast<unsigned long long>(kv.second.calls));
+  }
+  g_phase_stats.clear();
+  g_phase_frames = 0;
+  out.assign(buf);
+  return true;
+}
+}  // namespace mcla
 
 // The render phase loop; what is drawn after it in the frame (Bink movies) is
 // over the finished picture.
@@ -183,12 +266,19 @@ extern "C" REX_FUNC(sub_822E6408) {
   uint32_t left_out = 0;
   if (renderer >= 0x10000 && g_render_thread.load() == ThisThread()) {
     const uint32_t skip = MclaRenderPhasesToSkip();
+    const uint32_t mask = LoadBe32(base, renderer + kRendererPhaseEnableMask);
     if (skip) {
-      const uint32_t mask = LoadBe32(base, renderer + kRendererPhaseEnableMask);
       left_out = mask & skip;
       if (left_out) {
         StoreBe32(base, renderer + kRendererPhaseEnableMask, mask & ~left_out);
       }
+    }
+    const uint32_t active_mask = mask & ~left_out;
+    if (active_mask != g_last_active_mask || left_out != g_last_skipped_mask) {
+      g_last_active_mask = active_mask;
+      g_last_skipped_mask = left_out;
+      mcla::logx::WriteObject(mcla::logx::ObjSeverity::Info, "RENDER",
+                              "Render phase mask active=%08X skipped=%08X", active_mask, left_out);
     }
   }
   __imp__sub_822E6408(ctx, base);
@@ -196,12 +286,27 @@ extern "C" REX_FUNC(sub_822E6408) {
     StoreBe32(base, renderer + kRendererPhaseEnableMask,
               LoadBe32(base, renderer + kRendererPhaseEnableMask) | left_out);
   }
+  {
+    std::lock_guard<std::mutex> lock(g_phase_mu);
+    CloseCurrentPhaseLocked();
+  }
   EmitMarker(ctx, base, kRenderEnd, g_frame);
 }
 
 // The start of a render phase (r3 = the renderer, r4 = the phase bit).
 extern "C" REX_FUNC(sub_822E55D0) {
   const uint32_t phase = ctx.r4.u32;
+  if (g_render_thread.load() == ThisThread()) {
+    if (phase && (g_logged_phase_bits & phase) != phase) {
+      g_logged_phase_bits |= phase;
+      mcla::logx::WriteObject(mcla::logx::ObjSeverity::Info, "RENDER",
+                              "Render phase invoked: bit=%08X (%s)", phase, PhaseName(phase));
+    }
+    std::lock_guard<std::mutex> lock(g_phase_mu);
+    CloseCurrentPhaseLocked();
+    g_cur_phase_bit = phase;
+    g_cur_phase_start_us = NowMicros();
+  }
   MclaAspectPhase(base, 0);
   if (phase == kPhaseScene) {
     EmitMarker(ctx, base, kSceneBegin, phase);

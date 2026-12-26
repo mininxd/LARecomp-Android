@@ -172,7 +172,7 @@ std::FILE* OpenFirstWritable(const char* filename, std::string& out_path,
     bool has_content = false;
     if (append_existing) {
       const auto sz = std::filesystem::file_size(p, ec);
-      has_content = !ec && sz > 0;
+      has_content = !ec && sz > 0 && sz < (2u << 20);
     }
     const char* mode = (append_existing && has_content) ? "a" : "w";
     if (std::FILE* f = std::fopen(p.c_str(), mode)) {
@@ -237,6 +237,9 @@ void SeedObjectKeysFromFileLocked(const std::string& path) {
     // Line format: "[    0.594] [WARN  ] [SECTION] body"
     const char* b1 = std::strchr(line, ']');
     const char* b2 = b1 ? std::strchr(b1 + 1, ']') : nullptr;
+    if (b1 && b2 && std::string_view(b1, size_t(b2 - b1 + 1)).find("INFO") != std::string_view::npos) {
+      continue;
+    }
     const char* s_open = b2 ? std::strchr(b2 + 1, '[') : nullptr;
     const char* s_close = s_open ? std::strchr(s_open + 1, ']') : nullptr;
     if (!s_open || !s_close) continue;
@@ -266,9 +269,9 @@ void EnsureObjectFileLocked() {
   if (!resumed) {
     std::fprintf(g_obj_file,
                  "=== MCLA Android 3D Object, Render, Shader & Audio Accuracy Log ===\n"
-                 "# Mode: WARN, ERROR and DANGER only (persistent across restarts)\n"
+                 "# Mode: INFO (per-session rendered catalog) + WARN/ERROR/DANGER (deduplicated)\n"
                  "# Format: [SSSSS.MMM] [LEVEL ] [SECTION] message\n"
-                 "# Levels: [WARN  ] minor  [ERROR ] broken draw/audio  [DANGER] critical\n"
+                 "# Levels: [INFO  ] rendered catalog  [WARN  ] minor  [ERROR ] broken  [DANGER] critical\n"
                  "\n"
                  "=== SESSION START %s ===\n",
                  time_str);
@@ -396,6 +399,19 @@ class MclaSpdlogSink final : public spdlog::sinks::base_sink<std::mutex> {
     if (msg.level < spdlog::level::warn) {
       if (cat == "gpu" && text.find("[DIAG]") != std::string_view::npos) {
         WriteDriver("INFO", "DIAG", "%s", text.c_str());
+        const size_t dpos = text.find("[DIAG] ");
+        const std::string_view body =
+            (dpos != std::string_view::npos) ? std::string_view(text).substr(dpos + 7)
+                                             : std::string_view(text);
+        if (body.rfind("Shader rendered", 0) == 0 ||
+            body.rfind("Placeholder skipped", 0) == 0 ||
+            body.rfind("Memexport omitted", 0) == 0) {
+          WriteObject(ObjSeverity::Info, "SHADER", "%.*s", int(body.size()), body.data());
+        } else if (body.rfind("Texture #", 0) == 0) {
+          WriteObject(ObjSeverity::Info, "TEXTURE", "%.*s", int(body.size()), body.data());
+        } else if (body.rfind("Resolve #", 0) == 0) {
+          WriteObject(ObjSeverity::Info, "RENDER", "%.*s", int(body.size()), body.data());
+        }
       }
     } else {
       const ObjSeverity osev = msg.level >= spdlog::level::critical
@@ -667,7 +683,8 @@ void WriteObject(ObjSeverity sev, const char* section, const char* fmt, ...) {
 
   const char* sec = (section && section[0]) ? section : "RUNTIME";
   const char* lvl = "WARN  ";
-  if (sev == ObjSeverity::Error) lvl = "ERROR ";
+  if (sev == ObjSeverity::Info) lvl = "INFO  ";
+  else if (sev == ObjSeverity::Error) lvl = "ERROR ";
   else if (sev == ObjSeverity::Danger) lvl = "DANGER";
 
   const uint64_t key = HashObjectLine(sec, buf);
@@ -683,7 +700,8 @@ void WriteObject(ObjSeverity sev, const char* section, const char* fmt, ...) {
   if (g_obj_file) {
     std::fprintf(g_obj_file, "[%9.3f] [%s] [%-7s] %s\n", t, lvl, sec, buf);
     ++g_obj_pending_flush;
-    if (sev != ObjSeverity::Warn || g_obj_pending_flush >= kObjectFlushInterval) {
+    if ((sev != ObjSeverity::Warn && sev != ObjSeverity::Info) ||
+        g_obj_pending_flush >= kObjectFlushInterval) {
       std::fflush(g_obj_file);
       g_obj_pending_flush = 0;
     }

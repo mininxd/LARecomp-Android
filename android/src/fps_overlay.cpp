@@ -34,6 +34,7 @@ REXCVAR_DEFINE_BOOL(mcla_fps_continuous_ui, false, "MCLA",
                     "Repaint UI at display refresh even between guest frames (off saves mobile GPU present overhead)");
 
 namespace mcla {
+bool ConsumeRenderPhaseSummary(std::string& out);
 namespace {
 
 #ifdef __ANDROID__
@@ -258,7 +259,14 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             CounterDelta(counters.tight_area_saved_pixels,
                          last_counters_.tight_area_saved_pixels),
             CounterDelta(counters.full_area_pixels, last_counters_.full_area_pixels),
-            CounterDelta(counters.rp_load_dont_care, last_counters_.rp_load_dont_care)};
+            CounterDelta(counters.rp_load_dont_care, last_counters_.rp_load_dont_care),
+            CounterDelta(counters.draw_cpu_us, last_counters_.draw_cpu_us),
+            CounterDelta(counters.resolves, last_counters_.resolves),
+            CounterDelta(counters.clear_rects, last_counters_.clear_rects),
+            CounterDelta(counters.placeholder_skips, last_counters_.placeholder_skips),
+            CounterDelta(counters.shm_uploaded_bytes, last_counters_.shm_uploaded_bytes),
+            CounterDelta(counters.shm_hot_uploaded_bytes, last_counters_.shm_hot_uploaded_bytes),
+            CounterDelta(counters.shm_hot_pages, last_counters_.shm_hot_pages)};
         last_counters_ = counters;
         const double area_saved_pct =
             delta.full_area_pixels > 0
@@ -269,16 +277,19 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         REXLOG_INFO(
             "Vulkan telemetry (5s): pipeline waits={} ({} us), submission handoff waits={} ({} us), "
             "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={} culled={} "
-            "desc_hits={} rp={} occ_q={} rp_dontcare={} area_saved={:.1f}%",
+            "desc_hits={} rp={} occ_q={} rp_dontcare={} area_saved={:.1f}% draw_cpu={} us "
+            "resolves={} clears={} pskip={} shm={} KB hot_shm={} KB hot_pages={}",
             delta.pipeline_waits, delta.pipeline_wait_us, delta.submission_thread_waits,
             delta.submission_thread_wait_us, delta.fence_waits, delta.fence_wait_us,
             delta.submissions, delta.submit_us, delta.draws, delta.host_draws,
             delta.culled_draws, delta.desc_cache_hits, delta.render_passes, delta.occ_queries,
-            delta.rp_load_dont_care, area_saved_pct);
+            delta.rp_load_dont_care, area_saved_pct, delta.draw_cpu_us, delta.resolves,
+            delta.clear_rects, delta.placeholder_skips, delta.shm_uploaded_bytes >> 10,
+            delta.shm_hot_uploaded_bytes >> 10, delta.shm_hot_pages);
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%%",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
             cpu_pct_, gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
@@ -288,6 +299,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             static_cast<unsigned long long>(delta.fence_waits),
             static_cast<unsigned long long>(delta.submissions),
             static_cast<unsigned long long>(delta.submit_us),
+            static_cast<unsigned long long>(delta.draw_cpu_us),
             static_cast<unsigned long long>(delta.draws),
             static_cast<unsigned long long>(delta.host_draws),
             static_cast<unsigned long long>(delta.culled_draws),
@@ -295,7 +307,17 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             static_cast<unsigned long long>(delta.render_passes),
             static_cast<unsigned long long>(delta.occ_queries),
             static_cast<unsigned long long>(delta.rp_load_dont_care),
-            area_saved_pct);
+            area_saved_pct,
+            static_cast<unsigned long long>(delta.resolves),
+            static_cast<unsigned long long>(delta.clear_rects),
+            static_cast<unsigned long long>(delta.placeholder_skips),
+            static_cast<unsigned long long>(delta.shm_uploaded_bytes >> 10),
+            static_cast<unsigned long long>(delta.shm_hot_uploaded_bytes >> 10),
+            static_cast<unsigned long long>(delta.shm_hot_pages));
+        std::string phase_summary;
+        if (ConsumeRenderPhaseSummary(phase_summary)) {
+          mcla::logx::WriteDriver("INFO", "PHASES", "%s", phase_summary.c_str());
+        }
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error

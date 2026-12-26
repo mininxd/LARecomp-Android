@@ -122,7 +122,8 @@ void ApplyCoreMask(const cpu_set_t& desired, bool use_mask, const char* role, co
 void PinCurrentThreadPerf(const char* role, int nice_val) {
 #if defined(__ANDROID__) || defined(__linux__)
   const CpuTopology& topo = GetTopology();
-  ApplyCoreMask(topo.perf_mask, topo.heterogeneous, role, "perf", nice_val);
+  const bool pin_perf = topo.heterogeneous && topo.perf_count >= 3;
+  ApplyCoreMask(topo.perf_mask, pin_perf, role, pin_perf ? "perf" : "perf-any", nice_val);
 #else
   (void)role;
   (void)nice_val;
@@ -143,7 +144,10 @@ void PinCurrentThreadAudio(const char* role, int nice_val) {
 void PinCurrentThreadBackground(const char* role, int nice_val) {
 #if defined(__ANDROID__) || defined(__linux__)
   const CpuTopology& topo = GetTopology();
-  ApplyCoreMask(topo.little_mask, topo.heterogeneous, role, "background", nice_val);
+  const bool pin_little = topo.heterogeneous && topo.perf_count >= 4 && topo.little_count >= 4;
+  const int target_nice = (nice_val != 0) ? nice_val : 4;
+  ApplyCoreMask(topo.little_mask, pin_little, role, pin_little ? "background" : "bg-any",
+                target_nice);
 #else
   (void)role;
   (void)nice_val;

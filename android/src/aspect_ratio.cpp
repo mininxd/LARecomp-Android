@@ -1,4 +1,9 @@
 #include "generated/default/mcla_init.h"
+#include "android_log.h"
+
+#include <mutex>
+#include <string>
+#include <unordered_set>
 
 #include <algorithm>
 #include <atomic>
@@ -118,6 +123,35 @@ void ApplyHudViewport(uint8_t* base, uint32_t device) {
   WriteFloat(base, device + 10508,
              640.0f + (g_original_offset - 640.0f) * correction + g_hud_anchor_x);
   DirtyViewport(base, device);
+}
+
+uint32_t MovieNameAddress(const uint8_t* base, uint32_t movie);
+
+std::mutex g_movie_log_mu;
+std::unordered_set<std::string> g_seen_movies;
+
+void LogMovieDrawnOnce(const uint8_t* base, uint32_t movie, const char* kind) {
+  const uint32_t name_ea = MovieNameAddress(base, movie);
+  if (!IsGuestRange(name_ea, 1)) return;
+  char name_buf[65] = {};
+  for (size_t i = 0; i < 64 && IsGuestRange(name_ea + uint32_t(i), 1); ++i) {
+    const unsigned char c = base[name_ea + i];
+    if (!c) break;
+    if (c < 0x20 || c > 0x7E) return;
+    name_buf[i] = static_cast<char>(c);
+  }
+  if (!name_buf[0]) return;
+  bool first = false;
+  {
+    std::lock_guard<std::mutex> lock(g_movie_log_mu);
+    if (g_seen_movies.size() < 256) {
+      first = g_seen_movies.emplace(name_buf).second;
+    }
+  }
+  if (first) {
+    mcla::logx::WriteObject(mcla::logx::ObjSeverity::Info, "UI",
+                            "Flash movie rendered (%s): '%s'", kind, name_buf);
+  }
 }
 
 uint32_t MovieNameAddress(const uint8_t* base, uint32_t movie) {
@@ -356,6 +390,7 @@ void MclaAspectPhase(uint8_t* base, uint32_t phase) {
 }
 
 extern "C" REX_FUNC(sub_82721258) {
+  LogMovieDrawnOnce(base, ctx.r3.u32, "full");
   DrawFullWidth(ctx, base, __imp__sub_82721258, IsFullWidthMovie(base, ctx.r3.u32));
 }
 
@@ -366,10 +401,12 @@ extern "C" REX_FUNC(sub_82241EA0) {
 }
 
 extern "C" REX_FUNC(sub_82720908) {
+  LogMovieDrawnOnce(base, ctx.r3.u32, "anchored0");
   DrawAnchoredHudMovie(ctx, base, __imp__sub_82720908);
 }
 
 extern "C" REX_FUNC(sub_82720C58) {
+  LogMovieDrawnOnce(base, ctx.r3.u32, "anchored1");
   DrawAnchoredHudMovie(ctx, base, __imp__sub_82720C58);
 }
 

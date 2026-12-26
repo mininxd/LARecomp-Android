@@ -6,6 +6,7 @@
 namespace mcla::logx {
 
 enum class ObjSeverity : uint8_t {
+  Info,
   Warn,
   Error,
   Danger,

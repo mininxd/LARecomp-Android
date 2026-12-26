@@ -60,7 +60,7 @@ index a8d29176..323fbc5e 100644
  REXCVAR_DEFINE_BOOL(audio_adaptive_queue, false, "Audio",
                      "When the output runs dry after the first seconds of the game's audio (the mixer was late), "
 diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
-index 1f1927ae..b4b45d59 100644
+index 1f1927ae..3e03b128 100644
 --- a/src/core/threading_posix.cpp
 +++ b/src/core/threading_posix.cpp
 @@ -13,14 +13,19 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PS5, "This
@@ -83,7 +83,7 @@ index 1f1927ae..b4b45d59 100644
  
  #include <pthread.h>
  #if REX_PLATFORM_PS5
-@@ -92,6 +97,106 @@ void AndroidShutdown() {
+@@ -92,6 +97,113 @@ void AndroidShutdown() {
      android_libc_ = nullptr;
    }
  }
@@ -169,28 +169,35 @@ index 1f1927ae..b4b45d59 100644
 +  const bool is_background_worker =
 +      (name == "Vulkan Pipelines" || name == "Vulkan Translation" ||
 +       name == "Vulkan Storage writer");
++  const bool pin_perf = topo.heterogeneous && topo.perf_count >= 3;
++  const bool pin_little =
++      topo.heterogeneous && topo.perf_count >= 4 && topo.little_count >= 4;
 +  if (is_gpu_core) {
-+    if (topo.heterogeneous) {
++    if (pin_perf) {
 +      ApplyAndroidAffinityToTid(target_tid, topo.perf_mask);
 +    }
-+    if (setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), -2) != 0) {
++    const int target_nice = (name == "GPU Commands") ? -2 : -1;
++    if (setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), target_nice) != 0) {
 +      setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), -1);
 +    }
 +  } else if (is_audio) {
-+    if (topo.heterogeneous && topo.perf_count >= 3) {
++    if (pin_perf) {
 +      ApplyAndroidAffinityToTid(target_tid, topo.perf_mask);
 +    }
 +    if (setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), -4) != 0) {
 +      setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), -1);
 +    }
-+  } else if (is_background_worker && topo.heterogeneous) {
-+    ApplyAndroidAffinityToTid(target_tid, topo.little_mask);
++  } else if (is_background_worker) {
++    if (pin_little) {
++      ApplyAndroidAffinityToTid(target_tid, topo.little_mask);
++    }
++    setpriority(PRIO_PROCESS, static_cast<id_t>(target_tid), 4);
 +  }
 +}
  #endif
  
  template <typename _Rep, typename _Period>
-@@ -743,6 +848,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -743,6 +855,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
    }
    bool Initialize(Thread::CreationParameters params, ThreadStartData* start_data) {
      start_data->create_suspended = params.create_suspended;
@@ -203,7 +210,7 @@ index 1f1927ae..b4b45d59 100644
      pthread_attr_t attr;
      if (pthread_attr_init(&attr) != 0)
        return false;
-@@ -754,7 +865,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -754,7 +872,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
        }
      } else
  #endif
@@ -212,7 +219,7 @@ index 1f1927ae..b4b45d59 100644
        pthread_attr_destroy(&attr);
        return false;
      }
-@@ -842,22 +953,31 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -842,22 +960,31 @@ class PosixCondition<Thread> : public PosixConditionBase {
  
    void set_name(const std::string& name) {
      WaitStarted();
@@ -292,20 +299,6 @@ index ebf53340..b1d58b1c 100644
        if (wait_result == VK_ERROR_DEVICE_LOST) {
          device_lost_ = true;
        }
-diff --git a/src/ui/vulkan/vulkan_presenter.cpp b/src/ui/vulkan/vulkan_presenter.cpp
-index 9981ab5d..36abcc58 100644
---- a/src/ui/vulkan/vulkan_presenter.cpp
-+++ b/src/ui/vulkan/vulkan_presenter.cpp
-@@ -1590,7 +1590,8 @@ VkSwapchainKHR VulkanPresenter::PaintContext::CreateSwapchainForVulkanSurface(
-   swapchain_create_info.flags = 0;
-   swapchain_create_info.surface = surface;
-   swapchain_create_info.minImageCount =
--      std::max(kSubmissionCount, surface_capabilities.minImageCount);
-+      std::max(REX_PLATFORM_ANDROID ? (kSubmissionCount + 2) : kSubmissionCount,
-+               surface_capabilities.minImageCount);
-   if (surface_capabilities.maxImageCount) {
-     swapchain_create_info.minImageCount =
-         std::min(swapchain_create_info.minImageCount, surface_capabilities.maxImageCount);
 diff --git a/src/ui/vulkan/vulkan_submission_tracker.cpp b/src/ui/vulkan/vulkan_submission_tracker.cpp
 index 07a07b2b..4b921359 100644
 --- a/src/ui/vulkan/vulkan_submission_tracker.cpp

@@ -92,12 +92,16 @@ clean checkout:
     enable Android nice priority tuning in `EnterAudioThreadMmcss` and
     `RaiseCallingAudioThread`, enforce 8 MiB minimum pthread stack size on
     Android (`threading_posix.cpp`), parse `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq`
-    to pin `GPU Commands`/`GPU Submission`/`GPU VSync`/`Audio Worker`/`XMA Decoder`
-    to performance cores and `Vulkan Pipelines`/`Vulkan Translation`/`Vulkan Storage writer`
-    to efficiency cores, loop `vkWaitForFences` in 250 ms slices on `VK_TIMEOUT`
+    to pin high-priority threads to performance clusters only when `perf_cores >= 3`
+    (preserving all cores on 2+6 SoCs with `nice` priority separation) and
+    loop `vkWaitForFences` in 250 ms slices on `VK_TIMEOUT`
     (`command_processor.cpp`, `vulkan_submission_tracker.cpp`) for Adreno driver
-    safety, and raise Android swapchain `minImageCount` to `kSubmissionCount + 2`
-    to prevent SurfaceFlinger acquire stalls.
+    safety.
+22. `rexglue-android-render-catalog-telemetry.patch` — align zero-dirty-work TBDR
+    `renderArea` cleanly to 32-px tile bounds, lower slow pipeline compile
+    threshold to 150 ms, track every unique shader/pipeline, texture creation,
+    resolve/clear, placeholder skip, omitted memexport, cull breakdown,
+    SharedMemory upload/hot-page counters, and top-shader 5s telemetry (`[DIAG]`).
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.
