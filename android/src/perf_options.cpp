@@ -590,11 +590,13 @@ void MclaApplyPreset() {
   constexpr std::pair<const char*, const char*> kAndroidGraphicsDefaults[] = {
       {"mcla_shadows", "false"},
       {"mcla_foliage_shadows", "false"},
-      {"mcla_city_lod", "0.5"},
-      {"mcla_traffic_lod", "0.5"},
-      {"mcla_traffic_distance", "250"},
-      {"mcla_pedestrians", "0.5"},
-      {"mcla_parked_cars", "0.5"},
+      // Driving remains CPU/draw-bound with dynamic resolution at its 20% floor.
+      // Shorten detail and population distances for a measurable low-end test.
+      {"mcla_city_lod", "0.25"},
+      {"mcla_traffic_lod", "0.25"},
+      {"mcla_traffic_distance", "100"},
+      {"mcla_pedestrians", "0.25"},
+      {"mcla_parked_cars", "0.25"},
       {"mcla_anti_aliasing", "off"},
       {"mcla_fullscreen_blur", "false"},
   };
