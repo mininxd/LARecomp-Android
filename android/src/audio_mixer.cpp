@@ -26,6 +26,7 @@
 // (archive/fork-base/launcher/dev/audio-mixer-2026-10-30.md)
 
 #include "generated/default/mcla_init.h"
+#include "android_threads.h"
 
 #include <algorithm>
 #include <atomic>
@@ -155,7 +156,7 @@ extern "C" REX_FUNC(sub_823EC8C8) {
 #if defined(_WIN32)
     rex::audio::RaiseCallingAudioThread(level, "audio mixer thread (guest entry 823EC8C8)");
 #else
-    REXLOG_WARN("audio_mixer_priority {} has no effect on this platform", level);
+    mcla::threads::PinCurrentThreadAudio("Audio Mixer", level >= 2 ? -4 : -2);
 #endif
   }
   __imp__sub_823EC8C8(ctx, base);

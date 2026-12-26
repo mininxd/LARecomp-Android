@@ -87,7 +87,8 @@ jobs:
             rexglue-android-thread-safe-shutdown.patch \
             rexglue-android-log-cleanups.patch \
             rexglue-android-vulkan-perf.patch \
-            rexglue-android-tbdr-engine-opt.patch; do
+            rexglue-android-tbdr-engine-opt.patch \
+            rexglue-android-perf-threads-vulkan.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 

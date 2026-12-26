@@ -8,6 +8,7 @@ include(../cmake/rexglue_android.cmake)
 set(MCLA_SOURCES
     src/main.cpp
     src/mcla_app.cpp
+    src/android_threads.cpp
     src/aspect_ratio.cpp
     src/crash_trace.cpp
     src/audio_fallback.cpp
@@ -50,4 +51,5 @@ set_target_properties(mcla PROPERTIES OUTPUT_NAME main)
 rexglue_setup_target(mcla GPU_PLUGINS xenos)
 if(ANDROID)
     target_link_libraries(mcla PRIVATE log)
+    target_link_options(mcla PRIVATE -Wl,--wrap=pthread_create)
 endif()

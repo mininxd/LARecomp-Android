@@ -1122,8 +1122,10 @@ void MclaApp::ApplyPcDefaults() {
   constexpr std::pair<const char*, const char*> kDefaults[] = {
       {"clear_memory_page_state", "false"},
       {"execute_unclipped_draw_vs_on_cpu", "true"},
-      {"shared_memory_hot_page_faults", "4"},
-      {"shared_memory_hot_page_ms", "10000"},
+      // Promote dynamic CPU-written vertex/constant pages to hot on the first
+      // write trap and keep them hot for 60s to avoid SIGSEGV/mprotect storms.
+      {"shared_memory_hot_page_faults", "1"},
+      {"shared_memory_hot_page_ms", "60000"},
       {"edram_tiles", "4096"},
       {"render_target_max_height", "1024"},
       // Aggressive UMA LPDDR trim + bilinear/trilinear default for Android TBDR GPUs
@@ -1154,24 +1156,32 @@ void MclaApp::ApplyPcDefaults() {
       {"vulkan_mobile_spirv_opt", "true"},
       {"vulkan_mobile_fp16_spirv", "false"},
       {"vulkan_clamp_7e3_outputs", "true"},
-      // Preserve city/car shadows and car-paint envmap accuracy while trimming
-      // unscaled full-res blur, distant foliage shadow passes, and early LODs.
+      // Fold 5.1 guest audio to stereo in-process (reclaims ~30% CPU from
+      // Android audioserver downmix) and boost the guest audio mixer thread.
+      {"audio_android_force_stereo", "true"},
+      {"audio_mixer_priority", "2"},
+      {"audio_adaptive_queue", "true"},
+      // Preserve city/car close shadows and base geometry while trimming
+      // multi-pass full-city offscreen re-renders and fullscreen blur/DoF.
       {"mcla_foliage_shadows", "false"},
       {"mcla_fullscreen_blur", "false"},
+      {"mcla_motion_blur", "false"},
+      {"mcla_depth_of_field", "false"},
       {"mcla_poll_wait", "true"},
       {"mcla_shadows", "true"},
-      {"mcla_far_shadow_interval", "0"},
-      {"mcla_reflection_interval", "2"},
-      {"mcla_city_lod", "0.65"},
-      {"mcla_traffic_lod", "0.65"},
-      {"mcla_pedestrians", "1.0"},
-      {"mcla_parked_cars", "1.0"},
+      {"mcla_far_shadow_interval", "4"},
+      {"mcla_env_map_interval", "4"},
+      {"mcla_reflection_interval", "4"},
+      {"mcla_city_lod", "0.50"},
+      {"mcla_traffic_lod", "0.50"},
+      {"mcla_pedestrians", "0.50"},
+      {"mcla_parked_cars", "0.50"},
       // Keep the driver pipeline cache across launches on Android. The shader
       // description storage alone still recreates every VkPipeline each run.
       {"vulkan_pipeline_cache_file", "true"},
-      // Dynamic 3D scene resolution (20%-100%) adapts automatically at runtime.
+      // Dynamic 3D scene resolution (35%-100%) adapts automatically at runtime.
       {"mcla_dynamic_resolution", "true"},
-      {"mcla_dynamic_res_min", "20"},
+      {"mcla_dynamic_res_min", "35"},
       {"mcla_dynamic_res_max", "100"},
       {"scene_resolution_percent", "100"},
       // Keep the guest video mode at 720 lines. On the tested Galaxy S23,

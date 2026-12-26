@@ -86,6 +86,18 @@ clean checkout:
     point, downgrade physical device list logs to `INFO`, and add TBDR telemetry
     counters (`render_passes`, `occ_queries`, `rp_load_dont_care`,
     `tight_area_saved_pixels`, `full_area_pixels`).
+21. `rexglue-android-perf-threads-vulkan.patch` — Android system-level audio,
+    threading, and cross-GPU Vulkan sync fixes: default `audio_android_force_stereo`
+    to `true` on Android (reclaiming ~30% CPU core from `audioserver` 5.1 fold),
+    enable Android nice priority tuning in `EnterAudioThreadMmcss` and
+    `RaiseCallingAudioThread`, enforce 8 MiB minimum pthread stack size on
+    Android (`threading_posix.cpp`), parse `/sys/devices/system/cpu/cpu*/cpufreq/cpuinfo_max_freq`
+    to pin `GPU Commands`/`GPU Submission`/`GPU VSync`/`Audio Worker`/`XMA Decoder`
+    to performance cores and `Vulkan Pipelines`/`Vulkan Translation`/`Vulkan Storage writer`
+    to efficiency cores, loop `vkWaitForFences` in 250 ms slices on `VK_TIMEOUT`
+    (`command_processor.cpp`, `vulkan_submission_tracker.cpp`) for Adreno driver
+    safety, and raise Android swapchain `minImageCount` to `kSubmissionCount + 2`
+    to prevent SurfaceFlinger acquire stalls.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

@@ -13,6 +13,7 @@
 #include "generated/default/mcla_init.h"
 
 #include "mcla_app.h"
+#include "android_threads.h"
 #include "pc_triggers.h"
 #include "fps_counter.h"
 #include "dynamic_resolution.h"
@@ -752,6 +753,10 @@ class ReflexSleepAssist {
 // instructions after the first, is the same frame and does nothing (no frame is 100 us long).
 void mcla_frame_start(PPCRegister& r3) {
   static const std::thread::id frame_thread = std::this_thread::get_id();
+  static std::once_flag s_main_pinned;
+  if (std::this_thread::get_id() == frame_thread) {
+    std::call_once(s_main_pinned, [] { mcla::threads::PinCurrentThreadPerf("Main Update", -2); });
+  }
   static uint64_t last_start_us = 0;  // the frame thread's
   if (std::this_thread::get_id() == frame_thread && !OriginalTiming()) {
     if (NowMicros() - last_start_us < 100) {

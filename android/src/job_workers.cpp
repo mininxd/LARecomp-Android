@@ -3,6 +3,7 @@
 // them from preempting the main game loop and render command processor threads on mobile cores.
 
 #include "generated/default/mcla_init.h"
+#include "android_threads.h"
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -44,6 +45,7 @@ void TuneThisWorkerThread(const uint8_t* base, uint32_t slot) {
   }
 #if defined(__ANDROID__) || defined(__linux__)
   const int rc = setpriority(PRIO_PROCESS, 0, nice_val);
+  mcla::threads::PinCurrentThreadBackground("RAGE Physics Task", 0);
   const int n = g_physics_threads_tuned.fetch_add(1, std::memory_order_relaxed) + 1;
   REXLOG_INFO("[WORKERS] RAGE Physics Task thread #{} set to nice {} (rc={})", n, nice_val, rc);
 #endif

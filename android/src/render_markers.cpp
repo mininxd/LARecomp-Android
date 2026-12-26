@@ -39,10 +39,12 @@
 // on this thread would make the same call in the same state.
 
 #include "generated/default/mcla_init.h"
+#include "android_threads.h"
 
 #include <atomic>
 #include <cstdint>
 #include <functional>
+#include <mutex>
 #include <thread>
 
 #include <rex/cvar.h>
@@ -156,6 +158,8 @@ void EmitMarker(PPCContext& ctx, uint8_t* base, uint32_t kind, uint32_t value) {
 
 // The frame's rendering: the thread that calls it is the one that draws.
 extern "C" REX_FUNC(sub_822C0980) {
+  static std::once_flag s_render_pinned;
+  std::call_once(s_render_pinned, [] { mcla::threads::PinCurrentThreadPerf("RAGE Render", -2); });
   g_render_thread.store(ThisThread());
   MclaAspectPhase(base, 0);
   EmitMarker(ctx, base, kFrameBegin, ++g_frame);
