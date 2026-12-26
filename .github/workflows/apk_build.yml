@@ -135,9 +135,43 @@ jobs:
           "$build_tools/zipalign" -c -P 16 4 MCLA-arm64.apk
 
       - name: Upload APK artifact
+        id: upload_apk
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: MCLA-arm64
           path: MCLA-arm64.apk
           if-no-files-found: error
           retention-days: 14
+
+      - name: Report successful build to Discord
+        if: success()
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
+          ARTIFACT_URL: ${{ steps.upload_apk.outputs.artifact-url }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          COMMIT_SHA: ${{ github.sha }}
+          BRANCH_NAME: ${{ github.ref_name }}
+          RUN_NUMBER: ${{ github.run_number }}
+        run: |
+          set -euo pipefail
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK secret is not configured; skipping notification."
+            exit 0
+          fi
+          NOTE="$(git log -1 --pretty=%s)"
+          DOWNLOAD_URL="${ARTIFACT_URL:-$RUN_URL}"
+          export NOTE DOWNLOAD_URL COMMIT_SHORT="${COMMIT_SHA:0:7}"
+          python3 - <<'PY' > "$RUNNER_TEMP/discord_payload.json"
+          import json, os
+          content = (
+              f"### MCLA-Android • Build #{os.environ['RUN_NUMBER']}\n"
+              f"- **Commit:** `{os.environ['COMMIT_SHORT']}` (`{os.environ['BRANCH_NAME']}`)\n"
+              f"- **Note:** {os.environ['NOTE']}\n"
+              f"- **Link:** [Download APK]({os.environ['DOWNLOAD_URL']})"
+          )
+          print(json.dumps({"content": content}))
+          PY
+          curl --fail --silent --show-error --max-time 30 \
+            -H "Content-Type: application/json" \
+            --data-binary @"$RUNNER_TEMP/discord_payload.json" \
+            "$DISCORD_WEBHOOK_URL" || echo "::warning::Discord notification failed."
