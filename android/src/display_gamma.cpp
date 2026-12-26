@@ -102,8 +102,8 @@ const char* ModeName(int mode) {
   return mode == kModePc ? "PC monitor (sRGB)" : "TV (BT.709)";
 }
 
-// The option's value, kept in an atomic by a change callback: the option is
-// set on other threads (the pause menu, the dev pad) than the one rendering.
+// The option's value, kept in an atomic by a change callback: the option can be
+// set from another thread (the dev pad) than the one rendering.
 int WantedMode() {
   static std::once_flag once;
   std::call_once(once, [] {

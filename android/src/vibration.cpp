@@ -63,7 +63,7 @@ namespace {
 constexpr uint32_t kUsers = 4;
 // sub_8275CB88(user, &{left, right}): the game's one caller of XamInputSetState.
 constexpr uint32_t kRumbleFn = 0x8275CB88;
-// The game's malloc (src/settings_menu.cpp has the same), for the probe's four bytes.
+// The game's malloc, for the probe's four bytes.
 constexpr uint32_t kGuestMallocFn = 0x82130528;
 // The word at 0x8204089C (`lis r11,-32256` / `lwz r11,2204(r11)` in sub_8275CB88) is a pointer the function reads
 // through before it calls XamInputSetState: the game's record of the pad's kind. The probe runs only when it is set.

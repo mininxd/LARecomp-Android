@@ -26,11 +26,8 @@
 #include <rex/runtime.h>
 #include <rex/system/xmemory.h>
 
-void MclaFallBackFromFsr();  // src/settings_menu.cpp
-
 REXCVAR_DEFINE_BOOL(mcla_shadows, true, "MCLA", "Real-time shadows. Off is the largest saving");
-// The options the game reads once, when it starts, are kRequiresRestart: the
-// settings menu marks their rows "(NEXT START)" (src/settings_menu.cpp).
+// The options the game reads once, when it starts, are kRequiresRestart.
 REXCVAR_DEFINE_BOOL(mcla_race_shadows, true, "MCLA",
                     "Shadows during races (applies at the next start of the game)")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
@@ -316,9 +313,8 @@ bool FsrOffered() {
   return FsrAvailable() || FsrNextStart();
 }
 
-// mcla_anti_aliasing as it applies, read under the option registry's lock
-// (the pause menu sets it from another thread): FSR where it can't run is
-// MSAA.
+// mcla_anti_aliasing as it applies, read under the option registry's lock:
+// FSR where it can't run is MSAA.
 std::string AntiAliasing() {
   std::string anti_aliasing = rex::cvar::GetFlagByName("mcla_anti_aliasing");
   if (anti_aliasing == "fsr" && !FsrAvailable()) {
@@ -548,22 +544,6 @@ void MclaTickPerfOptions() {
 // Before mcla_anti_aliasing, mcla_msaa = false turned anti-aliasing off: it
 // still does while mcla_anti_aliasing isn't set (its default becomes off, which
 // isn't saved as if the player had chosen it).
-// For the pause menu, which offers FSR only where it can run.
-bool MclaFsrNextStart() {
-  return FsrNextStart();
-}
-
-bool MclaFsrAvailable() {
-  return FsrOffered();
-}
-
-// Whether to offer FSR's upscaling levels: FSR can run now, and the GPU plugin has not
-// said that the scene can't be drawn smaller here (rasterizer-ordered-view render
-// targets, or it gave up after a resolve it couldn't handle).
-bool MclaUpscalingAvailable() {
-  return FsrAvailable() && rex::cvar::GetFlagByName("temporal_aa_upscale_available") != "no";
-}
-
 // The phases the render thread leaves out of the frame it is about to draw (0 for
 // none); src/render_markers.cpp clears them in the renderer's mask for the frame.
 uint32_t MclaRenderPhasesToSkip() {
@@ -585,8 +565,8 @@ uint32_t MclaRenderPhasesToSkip() {
 // sun shadow.
 void MclaApplyPreset() {
 #if REX_PLATFORM_ANDROID
-  // The pause menu can be unreachable on slower devices. Apply these values
-  // after config loading so a saved high-detail value cannot block startup.
+  // Apply these values after config loading so a saved high-detail value cannot
+  // block startup on Android.
   constexpr std::pair<const char*, const char*> kAndroidGraphicsDefaults[] = {
       {"mcla_shadows", "false"},
       {"mcla_foliage_shadows", "false"},

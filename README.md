@@ -20,6 +20,12 @@
 
 This repository is Android-only (`arm64-v8a`, Vulkan 1.1+, SDL3). Windows, Linux, macOS, and PS5 host builds have been removed.
 
+## In-game settings
+
+The custom pause-menu pages (DISPLAY, PERFORMANCE and CONTROLS) and the extra SAVE GAME, QUIT GAME and RESTART GAME buttons added by earlier Android builds are removed. The game's stock pause menu remains, with no custom settings pages or custom save/quit/restart buttons.
+
+Rendering, performance and input options remain runtime cvars with Android startup defaults (dynamic resolution 20-100%, 720-line guest render height, mobile-low detail and density, reflections and environment maps updated every frame, shadows/foliage shadows/fullscreen blur/motion blur/depth of field/anti-aliasing off). They are no longer edited from an in-game page. Closing the game still waits for any career save in progress before exiting.
+
 ## Repository Layout
 
 - `android/` — Android app, Gradle build, Java glue, C++ runtime sources, and pre-generated recompiled code.

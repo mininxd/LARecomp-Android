@@ -1,0 +1,36 @@
+# Graphics options implemented as hooks: motion blur and depth of field
+# (src/graphics_options.cpp), and display gamma (src/display_gamma.cpp).
+#
+# These options remain available through mcla.toml, the environment or the
+# command line; the custom in-game settings menu pages that used to edit them
+# are removed.
+
+# Motion blur: two sites that load the blur enable into r3.
+[[midasm_hook]]
+address = 0x8260D0B8
+name = "mcla_motion_blur_gate"
+registers = ["r3"]
+jump_address_on_true = 0x8260D0BC
+
+[[midasm_hook]]
+address = 0x8260D0D4
+name = "mcla_motion_blur_gate"
+registers = ["r3"]
+jump_address_on_true = 0x8260D0D8
+
+# Depth of field: entry of the composite (sub_8260EBB8), r3 = the depth-of-field
+# object. Zeroing the circle-of-confusion vector at +0xF0 removes the blur and
+# leaves the rest of the frame intact.
+[[midasm_hook]]
+address = 0x8260EBB8
+name = "mcla_dof_composite"
+registers = ["r3"]
+
+# Display gamma: 0x82426B98 in sub_82426B68 (the XDK helper that builds the
+# table SetGammaRamp adjusts the ramp with), right after its call to
+# VdGetCurrentDisplayGamma; the display type is at r1+84 (1 sRGB, 2 TV). The
+# hook puts the type mcla_display_gamma asks for there.
+[[midasm_hook]]
+address = 0x82426B98
+name = "mcla_display_gamma_type"
+registers = ["r1"]

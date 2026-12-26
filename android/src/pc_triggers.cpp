@@ -23,7 +23,7 @@
 //
 // An effect stays in the pad until the next report, so the triggers are released (mode 0x05) when the
 // option goes off, when the game window is not in front, when the car is not driven, when the window is
-// closed, QUIT GAME or RESTART GAME is chosen or the title ends (MclaPcTriggersShutdown), and once when a
+// closed, the game quits or the title ends (MclaPcTriggersShutdown), and once when a
 // pad is first seen with the option on (a stale effect left by a game that was killed). A killed game
 // cannot release them.
 

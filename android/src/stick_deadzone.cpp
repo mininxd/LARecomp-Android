@@ -5,7 +5,7 @@
 // XamInputGetState, so a hook there is above every input driver and below nothing of the game's. A stick is taken
 // as a point: inside the circle it reads as centred, and outside it the distance from the circle's edge is
 // stretched back to the full range, so the stick moves on from 0 without a jump and still reaches full lock. 0
-// leaves the values as they are. The pause menu's and the settings pages' own stick reads keep their thresholds.
+// leaves the values as they are. The pause menu's own stick reads keep their thresholds.
 //
 // The chase camera already ignores the right stick up to about 0.3 of its range (seen by holding it at fixed values,
 // parked), and these dead zones come on top of that: a small one is enough for a stick that drifts past it.

@@ -8,7 +8,7 @@ void MclaPcTriggersStart();
 // Every game update, on the thread that polls the pad (mcla_frame_delta): the pedals' positions
 // as the game sees them, read only while the triggers are in use.
 void MclaPcTriggersFrame();
-// The game is ending (the window's close, QUIT GAME, RESTART GAME, the title ending on its own):
+// The game is ending (the window's close, quitting, or the title ending on its own):
 // both triggers are released and the worker stops. Safe to call more than once and from any thread.
 void MclaPcTriggersShutdown();
 

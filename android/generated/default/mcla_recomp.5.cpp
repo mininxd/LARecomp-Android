@@ -27621,10 +27621,6 @@ loc_8266510C:
 	return;
 }
 
-extern bool mcla_menu_click(PPCRegister& r3, PPCRegister& r31);
-
-extern bool mcla_menu_cancel(PPCRegister& r31);
-
 DEFINE_REX_FUNC(sub_82668660) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -27680,11 +27676,6 @@ loc_826686AC:
 	return;
 loc_826686B8:
 	// lis r11,-32246
-	if (mcla_menu_click(ctx.r3, ctx.r31)) {
-		goto loc_82668704;
-	}
-	else {
-	}
 	ctx.r11.s64 = -2113273856;
 	// li r4,1
 	ctx.r4.s64 = 1;
@@ -30168,11 +30159,6 @@ loc_8266984C:
 	return;
 loc_82669864:
 	// lwz r11,0(r31)
-	if (mcla_menu_cancel(ctx.r31)) {
-		goto loc_826698AC;
-	}
-	else {
-	}
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r31.u32 + 0);
 	// mr r3,r31
 	ctx.r3.u64 = ctx.r31.u64;

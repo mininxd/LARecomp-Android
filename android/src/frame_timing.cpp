@@ -85,7 +85,7 @@ REXCVAR_DEFINE_BOOL(mcla_skip_intro, false, "MCLA",
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 // The legal screens and logos at start-up. "skip" is mcla_skip_intro by
-// another name, so that the settings menu can offer all three in one row.
+// another name, kept for existing settings files.
 REXCVAR_DEFINE_STRING(mcla_intro, "normal", "MCLA",
                       "Start-up legal screens and logos: normal (original speed), fast (as "
                       "fast as the host presents), skip (the title screen loses its logo)")
@@ -309,7 +309,6 @@ void MclaDevPadFrame(uint64_t& ticks);
 void MclaDevPadSwap();
 #endif
 void MclaApplyMsaaAtSwap();
-void MclaTickSettingsMenu();
 // src/sampling_profiler.cpp: the frame counts of its windows.
 void MclaProfileCountSwap();
 void MclaProfileCountUpdate();
@@ -799,7 +798,6 @@ void mcla_frame_delta(PPCRegister& r8) {
   MclaTickButtonPrompts();
   MclaTickPerfOptions();
   mcla::TickDynamicResolution();
-  MclaTickSettingsMenu();
 
 #if !REX_PLATFORM_PS5
   MclaPcTriggersFrame();  // the DualSense's adaptive triggers (src/pc_triggers.cpp)
@@ -1042,8 +1040,7 @@ REXCVAR_DEFINE_BOOL(mcla_ui_advance_log, false, "MCLA",
                     "Development: log every advance of a UI screen (its name, the time, and whether a "
                     "key event caused it), for measuring how soon the menus answer a press");
 
-// Interpolated UI (archive/fork-base/launcher/dev/ui-interpolation-2026-10-29.md; on by default since v0.3.1, the
-// pause menu's DISPLAY > SMOOTH UI). Every movie steps 30 times a second, the console's rate (the
+// Interpolated UI (archive/fork-base/launcher/dev/ui-interpolation-2026-10-29.md; on by default since v0.3.1). Every movie steps 30 times a second, the console's rate (the
 // two rate options above count only while this is off); on every drawn
 // frame each display-list element is drawn between what it looked like one step ago and what it looks
 // like now, by the fraction of the step period that has passed since the step: its local matrix

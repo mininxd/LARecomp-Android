@@ -1,7 +1,5 @@
 // Before the game ends, a career save that is being written is let finish.
-// Used by the PC host (QUIT GAME, RESTART GAME and the window's close button,
-// src/mcla_app.cpp and src/settings_menu.cpp) and the PS5 host (QUIT GAME,
-// ps5/game/main_ps5.cpp).
+// Used by the window's close button (src/mcla_app.cpp).
 
 #include <chrono>
 #include <cstdint>

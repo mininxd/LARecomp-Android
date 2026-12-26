@@ -35,8 +35,7 @@ class MclaApp : public rex::ReXApp {
   // the stamp written once the SDK created the stored pipelines, and a preparation run
   // (--mcla_prepare_shaders) quits here instead of starting (src/shader_prepare.cpp).
   void OnPostLaunchModule(rex::system::XThread* thread) override;
-  // Saves what was changed in the pause menu's settings, in case the window is
-  // closed while one of its submenus is open (src/settings_menu.cpp).
+  // Waits for a career save still being written before the window's close ends the game.
   bool OnWindowCloseRequested() override;
   // The game's main thread has ended (the title quit on its own, or the window's close ended it): the pump
   // thread's audio watchdog stops counting silences (src/poll_wait.cpp).

@@ -109,135 +109,11 @@ std::unique_ptr<rex::system::IAudioSystem> CreateMclaAudioSystem(
 void MclaDevPadConfigure(rex::RuntimeConfig& config);
 void MclaDevPadStart(rex::ui::Window* window, rex::ui::ImGuiDrawer* imgui_drawer);
 void MclaApplyAspectRatio(rex::ui::Window* window);
-void MclaSaveMenuSettings();  // src/settings_menu.cpp
 bool MclaPrepareShadersIsRequested();  // src/shader_prepare.cpp
 void MclaShaderStorageAfterPreload(rex::Runtime* runtime);
 void MclaMigrateAntiAliasing();  // src/perf_options.cpp
 void MclaApplyPreset();  // src/perf_options.cpp
 void MclaApplyGraphicsFixDefaults(bool vulkan);  // src/perf_options.cpp
-
-#ifdef _WIN32
-// The pause menu's RESTART GAME (src/settings_menu.cpp) starts the game again
-// with this on its command line: a handle to the old process, inherited by the
-// new one (a handle, not a process id, which could be reused). The new one
-// waits for the old one to be gone before it reads the settings, opens its
-// window or loads the GPU plugin; if it is still there after the wait, the new
-// one quits rather than run beside it, as two games would both write the
-// career save. Read straight from the command line, not as an option, so that
-// it can never be saved into mcla.toml.
-constexpr std::wstring_view kRestartFlag = L"--mcla_restart_wait_handle=";
-
-static void WaitForRestartedGame() {
-  int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (!argv) {
-    return;
-  }
-  HANDLE old_game = nullptr;
-  for (int i = 1; i < argc; ++i) {
-    if (std::wstring_view(argv[i]).starts_with(kRestartFlag)) {
-      old_game = reinterpret_cast<HANDLE>(
-          static_cast<uintptr_t>(std::wcstoull(argv[i] + kRestartFlag.size(), nullptr, 16)));
-    }
-  }
-  LocalFree(argv);
-  if (!old_game) {
-    return;
-  }
-  const DWORD waited = WaitForSingleObject(old_game, 30'000);
-  CloseHandle(old_game);
-  if (waited == WAIT_TIMEOUT) {
-    MessageBoxW(nullptr,
-                L"The game that was restarting is still running, so this one is not starting. "
-                L"Close it, then start the game again.",
-                L"Midnight Club: Los Angeles", MB_OK | MB_ICONWARNING);
-    ExitProcess(1);
-  }
-}
-
-// One argument quoted as CommandLineToArgvW reads it back.
-static std::wstring QuoteArgument(std::wstring_view arg) {
-  if (!arg.empty() && arg.find_first_of(L" \t\n\v\"") == std::wstring_view::npos) {
-    return std::wstring(arg);
-  }
-  std::wstring out = L"\"";
-  size_t backslashes = 0;
-  for (const wchar_t c : arg) {
-    if (c == L'\\') {
-      ++backslashes;
-      continue;
-    }
-    // Backslashes are literal unless they precede a quote.
-    out.append(c == L'"' ? backslashes * 2 + 1 : backslashes, L'\\');
-    backslashes = 0;
-    out += c;
-  }
-  out.append(backslashes * 2, L'\\');
-  return out + L'"';
-}
-
-// The pause menu's RESTART GAME: starts mcla.exe again with this process's
-// command line, plus an inheritable handle to this process for the new one to
-// wait on (WaitForRestartedGame). Only that handle is inherited. The caller
-// saves the settings first and closes the game after.
-bool MclaRelaunchGame() {
-  int argc = 0;
-  LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);
-  if (!argv) {
-    return false;
-  }
-  std::wstring command;
-  for (int i = 0; i < argc; ++i) {
-    if (i > 0 && std::wstring_view(argv[i]).starts_with(kRestartFlag)) {
-      continue;
-    }
-    command += (command.empty() ? L"" : L" ") + QuoteArgument(argv[i]);
-  }
-  LocalFree(argv);
-
-  HANDLE self = nullptr;
-  if (!DuplicateHandle(GetCurrentProcess(), GetCurrentProcess(), GetCurrentProcess(), &self,
-                       SYNCHRONIZE, TRUE, 0)) {
-    REXLOG_ERROR("restart: no handle for the new game to wait on (error {})", GetLastError());
-    return false;
-  }
-  wchar_t handle_text[32];
-  std::swprintf(handle_text, 32, L"%llx", static_cast<unsigned long long>(
-                                              reinterpret_cast<uintptr_t>(self)));
-  command += L" " + std::wstring(kRestartFlag) + handle_text;
-
-  SIZE_T list_size = 0;
-  InitializeProcThreadAttributeList(nullptr, 1, 0, &list_size);
-  std::vector<uint8_t> list_storage(list_size);
-  auto* list = reinterpret_cast<LPPROC_THREAD_ATTRIBUTE_LIST>(list_storage.data());
-  std::wstring exe(32768, L'\0');
-  exe.resize(GetModuleFileNameW(nullptr, exe.data(), DWORD(exe.size())));
-  STARTUPINFOEXW startup{};
-  startup.StartupInfo.cb = sizeof(startup);
-  PROCESS_INFORMATION process{};
-  const bool started =
-      !exe.empty() && InitializeProcThreadAttributeList(list, 1, 0, &list_size) &&
-      UpdateProcThreadAttribute(list, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST, &self, sizeof(self),
-                                nullptr, nullptr) &&
-      (startup.lpAttributeList = list,
-       CreateProcessW(exe.c_str(), command.data(), nullptr, nullptr, TRUE,
-                      EXTENDED_STARTUPINFO_PRESENT, nullptr, nullptr, &startup.StartupInfo,
-                      &process));
-  const DWORD error = GetLastError();
-  if (startup.lpAttributeList) {
-    DeleteProcThreadAttributeList(list);
-  }
-  CloseHandle(self);
-  if (!started) {
-    REXLOG_ERROR("restart: could not start the game again (error {})", error);
-    return false;
-  }
-  REXLOG_INFO("restart: started again as process {}", process.dwProcessId);
-  CloseHandle(process.hThread);
-  CloseHandle(process.hProcess);
-  return true;
-}
-#endif
 
 // Lets a career save in progress finish before the game ends.
 void MclaWaitForSaves();  // src/save_wait.cpp
@@ -293,9 +169,6 @@ void MclaApp::OnPostInitLogging() {
 
 void MclaApp::OnConfigurePaths(rex::PathConfig& paths) {
   mcla::logx::InitEarly();
-#ifdef _WIN32
-  WaitForRestartedGame();
-#endif
   if (!paths.game_data_root.empty()) {
     return;
   }
@@ -397,15 +270,13 @@ bool MclaApp::ConstructRuntime(const rex::PathConfig& paths) {
 // this and that must agree. Vulkan
 // needs vulkan-1.dll and, for Automatic, a Vulkan device that is the same GPU (matched by
 // LUID, else by vendor and device id): the SDK takes Vulkan's first device otherwise.
-// Choosing the API (launcher, pause menu, --mcla_gpu_backend) skips the decision; only the
-// recommendation, for the pause menu, is still worked out.
+// Choosing the API explicitly (mcla_gpu_backend or --mcla_gpu_backend) skips the decision.
 namespace {
 
 struct AutomaticBackend {
   bool decided = false;
   bool vulkan = false;        // what Automatic does
   int vulkan_device = -1;     // that GPU's index among Vulkan's devices (-1: unknown)
-  const char* recommended = nullptr;  // "vulkan" or "d3d12" for the GPU, nullptr if unknown
 };
 AutomaticBackend g_automatic;
 // The API the GPU plugin was loaded with (OnPreSetup): Vulkan, else Direct3D 12.
@@ -739,10 +610,9 @@ bool MclaGraphicsIsVulkan() {
   return g_graphics_is_vulkan;
 }
 
-// Works out the rule above once: what Automatic does, which Vulkan device that is, and
-// the API to recommend for the GPU. `automatic` is whether the player left the API on
-// Automatic (only then is Vulkan's device looked for and the decision logged). The GPU is
-// ChooseGpu's.
+// Works out the rule above once: what Automatic does and which Vulkan device that is.
+// `automatic` is whether the player left the API on Automatic (only then is Vulkan's
+// device looked for and the decision logged). The GPU is ChooseGpu's.
 static void DecideAutomaticBackend(bool automatic) {
   if (g_automatic.decided) {
     return;
@@ -757,7 +627,6 @@ static void DecideAutomaticBackend(bool automatic) {
   const bool vulkan_gpu = mcla::automatic_api::PrefersVulkan(g_gpu.facts);
   const char* kind = mcla::automatic_api::KindOf(g_gpu.facts);
   if (!vulkan_gpu) {
-    g_automatic.recommended = "d3d12";
     if (automatic) {
       REXLOG_INFO("graphics API: Direct3D 12 (Automatic: {} '{}')", kind, name);
     }
@@ -768,7 +637,6 @@ static void DecideAutomaticBackend(bool automatic) {
                                                   chosen.AdapterLuid)
                                : (LoadLibraryW(L"vulkan-1.dll") ? 0 : -2);
   if (device < 0) {
-    g_automatic.recommended = "d3d12";
     if (automatic) {
       REXLOG_INFO(
           "graphics API: Direct3D 12 (Automatic: {} '{}', but {})", kind, name,
@@ -776,7 +644,6 @@ static void DecideAutomaticBackend(bool automatic) {
     }
     return;
   }
-  g_automatic.recommended = "vulkan";
   if (automatic) {
     g_automatic.vulkan = true;
     g_automatic.vulkan_device = device;
@@ -823,11 +690,6 @@ static void ApplyGpuChoice(bool vulkan) {
   }
 }
 
-// The API recommended for the player's GPU, "vulkan" or "d3d12" (nullptr if the GPU isn't
-// known); the pause menu marks it.
-const char* MclaRecommendedBackend() {
-  return g_automatic.recommended;
-}
 #endif
 
 void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
@@ -1218,8 +1080,8 @@ void MclaApp::ApplyPcDefaults() {
 
 // As PC games do with a controller: the pointer goes away during play and
 // comes back with the mouse. Only over the game while it has focus; the SDK's
-// mouse-driven overlays keep it shown. Follows the option while the game runs
-// (the pause menu's HIDE MOUSE POINTER).
+// mouse-driven overlays keep it shown. Follows the mcla_hide_cursor option
+// while the game runs.
 void MclaApp::FollowCursorSetting() {
   auto apply = [this](bool hide) {
     if (window()) {
@@ -1251,7 +1113,6 @@ void MclaApp::OnPostLaunchModule(rex::system::XThread* thread) {
 
 bool MclaApp::OnWindowCloseRequested() {
   MclaWaitForSaves();
-  MclaSaveMenuSettings();
   MclaPcTriggersShutdown();  // the DualSense's triggers back to slack: the process ends without further notice
   MclaPumpWakeShutdownBegins();  // the window closes now: the title is terminated next
   mcla::logx::WriteApp(4, "MCLA", "OnWindowCloseRequested: flushing logs");
@@ -1261,7 +1122,7 @@ bool MclaApp::OnWindowCloseRequested() {
 
 void MclaApp::OnGuestThreadExit(rex::system::XThread* thread) {
   (void)thread;
-  MclaPcTriggersShutdown();  // every way the title ends comes here, QUIT GAME and the dev pad's close included
+  MclaPcTriggersShutdown();  // every way the title ends comes here, the dev pad's close included
   MclaPumpWakeShutdownBegins();
   mcla::logx::WriteApp(4, "MCLA", "OnGuestThreadExit: flushing logs");
   mcla::logx::FlushAll();

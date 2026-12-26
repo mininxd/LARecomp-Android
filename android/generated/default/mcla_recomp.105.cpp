@@ -25642,8 +25642,6 @@ DEFINE_REX_FUNC(sub_8262F710) {
 	return;
 }
 
-extern void mcla_menu_tab_strip(PPCRegister& r27);
-
 DEFINE_REX_FUNC(sub_82630E40) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -25659,7 +25657,6 @@ DEFINE_REX_FUNC(sub_82630E40) {
 	// mr r27,r3
 	ctx.r27.u64 = ctx.r3.u64;
 	// lwz r11,0(r27)
-	mcla_menu_tab_strip(ctx.r27);
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r27.u32 + 0);
 	// lwz r10,468(r11)
 	ctx.r10.u64 = REX_LOAD_U32(ctx.r11.u32 + 468);

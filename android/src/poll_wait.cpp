@@ -326,7 +326,7 @@ void WakePumpIfWaiting(PPCRegister& r31) {
 
 // The game is shutting down: the window's close request (the close button, Alt+F4), the end of the guest's main
 // thread (src/mcla_app.cpp), or the kernel's own flag, which TerminateTitle sets for every way the title can end (the
-// in-game QUIT GAME, the dev pad's quit and close included). The audio output goes silent on the way out, and a round
+// game's own quit path, the dev pad's quit and close included). The audio output goes silent on the way out, and a round
 // of the pump thread that runs in that time is not an early wake that starved it.
 bool ShutdownBegun() {
   if (g_wake.shutdown.load(std::memory_order_acquire)) {
