@@ -43,14 +43,17 @@
 #include "android_threads.h"
 
 #include <atomic>
+#include <algorithm>
 #include <chrono>
 #include <cstdint>
 #include <cstdio>
 #include <functional>
 #include <mutex>
 #include <string>
+#include <vector>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 #include <rex/cvar.h>
 #include <rex/logging.h>
@@ -230,23 +233,27 @@ extern "C" REX_FUNC(sub_822C0980) {
 
 namespace mcla {
 bool ConsumeRenderPhaseSummary(std::string& out) {
-  std::lock_guard<std::mutex> lock(g_phase_mu);
-  if (g_phase_stats.empty() && g_phase_frames == 0) {
-    return false;
+  std::unordered_map<uint32_t, PhaseAcc> stats;
+  uint64_t frames = 0;
+  {
+    std::lock_guard<std::mutex> lock(g_phase_mu);
+    if (g_phase_stats.empty() && g_phase_frames == 0) return false;
+    stats.swap(g_phase_stats);
+    frames = std::exchange(g_phase_frames, 0);
   }
-  char buf[512];
-  int pos = std::snprintf(buf, sizeof(buf), "frames=%llu",
-                          static_cast<unsigned long long>(g_phase_frames));
-  const double denom = std::max<uint64_t>(1, g_phase_frames) * 1000.0;
-  for (const auto& kv : g_phase_stats) {
-    if (pos >= int(sizeof(buf)) - 48) break;
-    pos += std::snprintf(buf + pos, sizeof(buf) - size_t(pos), " %s(0x%X)=%.2fms(%llu)",
-                         PhaseName(kv.first), kv.first, double(kv.second.us) / denom,
-                         static_cast<unsigned long long>(kv.second.calls));
+  std::vector<uint32_t> phases;
+  phases.reserve(stats.size());
+  for (const auto& [phase, _] : stats) phases.push_back(phase);
+  std::sort(phases.begin(), phases.end());
+  const double denom = std::max<uint64_t>(1, frames) * 1000.0;
+  out = "frames=" + std::to_string(frames);
+  for (uint32_t phase : phases) {
+    const PhaseAcc& acc = stats.at(phase);
+    char entry[96];
+    std::snprintf(entry, sizeof(entry), " %s(0x%X)=%.2fms(%llu)", PhaseName(phase), phase,
+                  double(acc.us) / denom, static_cast<unsigned long long>(acc.calls));
+    out += entry;
   }
-  g_phase_stats.clear();
-  g_phase_frames = 0;
-  out.assign(buf);
   return true;
 }
 }  // namespace mcla

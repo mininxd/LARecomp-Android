@@ -13,11 +13,13 @@
 #include "generated/default/mcla_init.h"
 
 #include "mcla_app.h"
+#include "android_log.h"
 #include "android_threads.h"
 #include "pc_triggers.h"
 #include "fps_counter.h"
 #include "dynamic_resolution.h"
 #include "vibration.h"
+#include "vehicle_telemetry.h"
 
 #include <algorithm>
 #include <array>
@@ -779,6 +781,20 @@ void mcla_frame_start(PPCRegister& r3) {
 
 void mcla_frame_delta(PPCRegister& r8) {
   mcla::RecordGameUpdate();
+  static uint64_t state_logged_at = 0;
+  const uint64_t state_now = NowMicros();
+  if (state_now - state_logged_at >= 5'000'000) {
+    state_logged_at = state_now;
+    const char* state = "front_end";
+    const float speed = g_mcla_vehicle.speed.load(std::memory_order_relaxed);
+    if (g_mcla_vehicle.hud_updates.load(std::memory_order_relaxed) &&
+        g_mcla_vehicle.frozen_frames.load(std::memory_order_relaxed) > 20 && speed > 0.3f) {
+      state = "paused";
+    } else if (g_mcla_vehicle.hud_updates.load(std::memory_order_relaxed)) {
+      state = "driving_or_vehicle_menu";
+    }
+    mcla::logx::WriteDriver("INFO", "STATE", "gameplay=%s speed=%.2f m/s", state, speed);
+  }
   MclaProfileCountUpdate();
   MclaTickButtonPrompts();
   MclaTickPerfOptions();

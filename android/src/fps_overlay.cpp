@@ -83,27 +83,13 @@ class PerfTelemetry {
     return last_cpu_pct_;
   }
 
-  float SampleGpuPercent(double fps, double frame_ms, float cpu_pct) {
+  float SampleGpuPercent() {
     float gpu = 0.0f;
     if (SampleGpuSysfs(gpu)) {
       smoothed_gpu_pct_ = gpu;
       return gpu;
     }
-    constexpr float kTargetFps = 60.0f;
-    constexpr float kTargetMs = 1000.0f / kTargetFps;
-    float est = 0.0f;
-    if (fps >= kTargetFps * 0.90) {
-      est = std::clamp(25.0f + cpu_pct * 0.20f, 20.0f, 45.0f);
-    } else if (cpu_pct > 70.0f) {
-      const float ratio = std::max(0.2f, float(fps) / kTargetFps);
-      est = std::clamp(ratio * 45.0f, 18.0f, 50.0f);
-    } else {
-      const float eff = std::min(1.0f, kTargetMs / std::max(1.0f, float(frame_ms)));
-      est = std::clamp(eff * 60.0f, 25.0f, 65.0f);
-    }
-    smoothed_gpu_pct_ =
-        (smoothed_gpu_pct_ < 0.0f) ? est : (smoothed_gpu_pct_ * 0.75f + est * 0.25f);
-    return std::clamp(smoothed_gpu_pct_, 0.0f, 100.0f);
+    return -1.0f;
   }
 
  private:
@@ -233,7 +219,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       const double disp_ms =
           (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
       cpu_pct_ = perf_.SampleCpuPercent();
-      gpu_pct_ = perf_.SampleGpuPercent(disp_fps, disp_ms, cpu_pct_);
+      gpu_pct_ = perf_.SampleGpuPercent();
 
       if (logging && now - logged_ >= std::chrono::seconds(5)) {
         logged_ = now;
@@ -289,9 +275,9 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%s%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
-            cpu_pct_, gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
+            cpu_pct_, gpu_pct_ < 0 ? "unavailable " : "", gpu_pct_ < 0 ? 0.0 : gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
             static_cast<unsigned long long>(delta.submission_thread_wait_us),
             static_cast<unsigned long long>(delta.submission_thread_waits),
@@ -342,12 +328,18 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
           (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
       const int fps_i = std::max(0, int(std::lround(disp_fps)));
       const int cpu_i = std::clamp(int(std::lround(cpu_pct_)), 0, 100);
-      const int gpu_i = std::clamp(int(std::lround(gpu_pct_)), 0, 100);
+      const int gpu_i = gpu_pct_ < 0 ? -1 : std::clamp(int(std::lround(gpu_pct_)), 0, 100);
       const unsigned res_pct = CurrentDynamicResolutionPercent();
       char text[160];
+      char gpu_text[16];
+      if (gpu_i < 0) {
+        std::snprintf(gpu_text, sizeof(gpu_text), "N/A");
+      } else {
+        std::snprintf(gpu_text, sizeof(gpu_text), "%d%%", gpu_i);
+      }
       std::snprintf(text, sizeof(text),
-                    "FPS: %d (%.1f ms)  |  Res: %u%%  |  CPU: %d%%  |  GPU: %d%%",
-                    fps_i, disp_ms, res_pct, cpu_i, gpu_i);
+                    "FPS: %d (%.1f ms)  |  Res: %u%%  |  CPU: %d%%  |  GPU: %s",
+                    fps_i, disp_ms, res_pct, cpu_i, gpu_text);
 
       // Copy mc3dr DisplayLogsOverlay top-right dark rounded pill styling.
       const float k = std::max(1.0f, ImGui::GetFontSize() / 13.0f);

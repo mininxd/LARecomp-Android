@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
+#include <unordered_map>
 #include <string>
 #include <vector>
 
@@ -116,14 +117,17 @@ REXCVAR_DEFINE_INT32(mcla_reflection_interval, 0, "MCLA",
                      "The reflection view is drawn only every this many frames (0: every "
                      "frame, as shipped)")
     .range(0, 8);
-REXCVAR_DEFINE_STRING(mcla_preset, "custom", "MCLA",
+REXCVAR_DEFINE_STRING(mcla_preset, REX_PLATFORM_ANDROID ? "mobile_low" : "custom", "MCLA",
                       "A starting point for the detail options, for a weak GPU:\n"
                       " custom: every option as set (the default)\n"
                       " low: no anti-aliasing and no full-screen blur, and the environment map "
                       "drawn every 4th frame\n"
+                      " mobile_low: no shadows, lower city and traffic detail and population, "
+                      "no anti-aliasing or full-screen blur (Android)\n"
                       " lowest: as low, and no real-time shadows\n"
                       "An option set by hand keeps its value")
-    .allowed({"custom", "low", "lowest"});
+    .allowed({"custom", "low", "mobile_low", "lowest"})
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 
 // For measuring what an option is worth. The title screen's camera wanders, so
 // two runs never show the same scene; this switches the named option between
@@ -452,22 +456,30 @@ uint64_t NowMicros() {
                       .count());
 }
 
-void SetReduced(const std::string& what, bool reduced) {
+void SetReduced(const std::string& what, bool reduced,
+                const std::unordered_map<std::string, std::string>& baseline) {
   const bool all = what == "all";
+  auto set = [&](const char* name, const char* reduced_value) {
+    if (reduced) {
+      rex::cvar::SetFlagByName(name, reduced_value);
+    } else if (auto it = baseline.find(name); it != baseline.end()) {
+      rex::cvar::SetFlagByName(name, it->second);
+    }
+  };
   if (all || what == "shadows") {
-    rex::cvar::SetFlagByName("mcla_shadows", reduced ? "false" : "true");
+    set("mcla_shadows", "false");
   }
   if (all || what == "foliage") {
-    rex::cvar::SetFlagByName("mcla_foliage_shadows", reduced ? "false" : "true");
+    set("mcla_foliage_shadows", "false");
   }
   if (all || what == "lod") {
-    rex::cvar::SetFlagByName("mcla_city_lod", reduced ? "0.5" : "1.0");
-    rex::cvar::SetFlagByName("mcla_traffic_lod", reduced ? "0.5" : "1.0");
+    set("mcla_city_lod", "0.5");
+    set("mcla_traffic_lod", "0.5");
   }
   if (all || what == "density") {
-    rex::cvar::SetFlagByName("mcla_traffic_distance", reduced ? "250" : "400");
-    rex::cvar::SetFlagByName("mcla_pedestrians", reduced ? "0.5" : "1.0");
-    rex::cvar::SetFlagByName("mcla_parked_cars", reduced ? "0.5" : "1.0");
+    set("mcla_traffic_distance", "250");
+    set("mcla_pedestrians", "0.5");
+    set("mcla_parked_cars", "0.5");
   }
 }
 
@@ -480,10 +492,16 @@ void TickAbTest() {
     uint64_t frames = 0, micros = 0, draws = 0;
   };
   static State states[2];
+  static std::unordered_map<std::string, std::string> baseline;
   static bool reduced = false;
   static uint64_t switched_at = 0, last_frame = 0, last_report = 0;
   const uint64_t now = NowMicros();
   if (!switched_at) {
+    for (const char* name : {"mcla_shadows", "mcla_foliage_shadows", "mcla_city_lod",
+                             "mcla_traffic_lod", "mcla_traffic_distance", "mcla_pedestrians",
+                             "mcla_parked_cars"}) {
+      baseline.emplace(name, rex::cvar::GetFlagByName(name));
+    }
     switched_at = last_frame = last_report = now;
     return;
   }
@@ -497,7 +515,7 @@ void TickAbTest() {
   last_frame = now;
   if (now - switched_at > 4'000'000) {
     reduced = !reduced;
-    SetReduced(what, reduced);
+    SetReduced(what, reduced, baseline);
     switched_at = now;
   }
   if (now - last_report > 30'000'000) {
@@ -567,7 +585,7 @@ uint32_t MclaRenderPhasesToSkip() {
 // sun shadow.
 void MclaApplyPreset() {
   const std::string preset = REXCVAR_GET(mcla_preset);
-  if (preset != "low" && preset != "lowest") {
+  if (preset != "low" && preset != "mobile_low" && preset != "lowest") {
     return;
   }
   // The far shadows every 2nd frame were in Low until 2026-10-28: in motion they flicker
@@ -579,6 +597,16 @@ void MclaApplyPreset() {
   constexpr std::pair<const char*, const char*> kLowest[] = {
       {"mcla_shadows", "false"},
   };
+  constexpr std::pair<const char*, const char*> kMobileLow[] = {
+      {"mcla_shadows", "false"},
+      {"mcla_city_lod", "0.5"},
+      {"mcla_traffic_lod", "0.5"},
+      {"mcla_traffic_distance", "250"},
+      {"mcla_pedestrians", "0.5"},
+      {"mcla_parked_cars", "0.5"},
+      {"mcla_anti_aliasing", "off"},
+      {"mcla_fullscreen_blur", "false"},
+  };
   auto apply = [&preset](const auto& options) {
     for (const auto& [name, value] : options) {
       if (rex::cvar::GetFlagSource(name) != rex::cvar::Source::kDefault) {
@@ -589,7 +617,11 @@ void MclaApplyPreset() {
       }
     }
   };
-  apply(kLow);
+  if (preset == "mobile_low") {
+    apply(kMobileLow);
+  } else {
+    apply(kLow);
+  }
   if (preset == "lowest") {
     apply(kLowest);
   }
