@@ -26934,6 +26934,8 @@ DEFINE_REX_FUNC(sub_82630290) {
 	return;
 }
 
+extern bool mcla_menu_key_dispatch(PPCRegister& r31, PPCRegister& r28, PPCRegister& r27);
+
 DEFINE_REX_FUNC(sub_826309E0) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -26968,6 +26970,11 @@ DEFINE_REX_FUNC(sub_826309E0) {
 	// beq cr6,0x82630a8c
 	if (ctx.cr6.eq) goto loc_82630A8C;
 	// lhz r11,72(r31)
+	if (mcla_menu_key_dispatch(ctx.r31, ctx.r28, ctx.r27)) {
+		goto loc_82630A98;
+	}
+	else {
+	}
 	ctx.r11.u64 = REX_LOAD_U16(ctx.r31.u32 + 72);
 	// li r29,0
 	ctx.r29.s64 = 0;
@@ -27970,6 +27977,8 @@ DEFINE_REX_FUNC(sub_8264D908) {
 	return;
 }
 
+extern bool mcla_menu_list_vtable_guard(PPCRegister& r31);
+
 DEFINE_REX_FUNC(sub_8265F008) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -28106,6 +28115,11 @@ loc_8265F0BC:
 	ctx.r11.s64 = ctx.r3.s64 + -1;
 loc_8265F0F0:
 	// lwz r10,0(r31)
+	if (mcla_menu_list_vtable_guard(ctx.r31)) {
+		goto loc_8265F108;
+	}
+	else {
+	}
 	ctx.r10.u64 = REX_LOAD_U32(ctx.r31.u32 + 0);
 	// mr r4,r11
 	ctx.r4.u64 = ctx.r11.u64;

@@ -1,26 +1,30 @@
 diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
-index cdc97fa..06d2958 100644
+index cdc97fab..9f676431 100644
 --- a/include/rex/graphics/command_processor.h
 +++ b/include/rex/graphics/command_processor.h
-@@ -154,6 +154,17 @@ class CommandProcessor {
+@@ -154,6 +154,21 @@ class CommandProcessor {
    void Pause();
    void Resume();
  
 +  void GetSceneResolution(uint32_t& render_width, uint32_t& render_height,
 +                          uint32_t& output_width, uint32_t& output_height,
-+                          uint32_t& scale_percent) const {
++                          uint32_t& scale_percent, uint32_t& target_percent,
++                          uint32_t& path, uint32_t& msaa_samples) const {
 +    std::lock_guard<std::mutex> lock(taa_scene_resolution_mutex_);
 +    render_width = taa_scene_render_width_;
 +    render_height = taa_scene_render_height_;
 +    output_width = taa_scene_output_width_;
 +    output_height = taa_scene_output_height_;
 +    scale_percent = taa_scene_scale_percent_;
++    target_percent = taa_scene_target_percent_;
++    path = taa_scene_path_;
++    msaa_samples = taa_scene_msaa_samples_;
 +  }
 +
    bool Save(::rex::stream::ByteStream* stream);
    bool Restore(::rex::stream::ByteStream* stream);
  
-@@ -427,6 +438,12 @@ class CommandProcessor {
+@@ -427,6 +442,15 @@ class CommandProcessor {
      uint32_t up_other_resolves = 0;
    };
    TaaFrame taa_frame_;
@@ -30,14 +34,17 @@ index cdc97fa..06d2958 100644
 +  uint32_t taa_scene_output_width_ = 0;
 +  uint32_t taa_scene_output_height_ = 0;
 +  uint32_t taa_scene_scale_percent_ = 100;
++  uint32_t taa_scene_target_percent_ = 100;
++  uint32_t taa_scene_path_ = 0;
++  uint32_t taa_scene_msaa_samples_ = 1;
    // The constants of the motion vector pass, for the draw TaaCheckDraw found.
    struct TaaVectorConstants {
      // Per stencil ID (24): the current frame's clip position (row vector, the
 diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
-index 2585cf1..15d9943 100644
+index 9227bf59..39681a13 100644
 --- a/include/rex/graphics/vulkan/command_processor.h
 +++ b/include/rex/graphics/vulkan/command_processor.h
-@@ -477,6 +477,10 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -476,6 +476,10 @@ class VulkanCommandProcessor : public CommandProcessor {
    // the submission to await to simply check status, or pass
    // GetCurrentSubmission() to wait for all queue operations to be completed.
    void CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission);
@@ -48,7 +55,7 @@ index 2585cf1..15d9943 100644
    // If is_guest_command is true, a new full frame - with full cleanup of
    // resources and, if needed, starting capturing - is opened if pending (as
    // opposed to simply resuming after mid-frame synchronization). Returns
-@@ -1159,6 +1163,18 @@ class VulkanCommandProcessor : public CommandProcessor {
+@@ -1158,6 +1162,18 @@ class VulkanCommandProcessor : public CommandProcessor {
    uint32_t occlusion_query_cursor_ = 0;
    bool occlusion_query_resources_available_ = false;
    bool occlusion_query_host_active_ = false;
@@ -68,10 +75,10 @@ index 2585cf1..15d9943 100644
    std::array<uint64_t, kOcclusionQueryBitsetWords> occlusion_query_slot_recorded_{};
    std::array<uint64_t, kMaxOcclusionQueries> occlusion_query_slot_submission_{};
 diff --git a/include/rex/system/interfaces/graphics.h b/include/rex/system/interfaces/graphics.h
-index 07fc737..b097932 100644
+index 83def1c1..7d7ba622 100644
 --- a/include/rex/system/interfaces/graphics.h
 +++ b/include/rex/system/interfaces/graphics.h
-@@ -64,8 +64,18 @@ struct GpuPerformanceCounters {
+@@ -61,8 +61,21 @@ struct GpuPerformanceCounters {
    uint64_t index_bind_skips = 0;
    uint64_t sampler_uses = 0;
    uint64_t sampler_reuses = 0;
@@ -87,11 +94,14 @@ index 07fc737..b097932 100644
 +  uint32_t scene_output_width = 0;
 +  uint32_t scene_output_height = 0;
 +  uint32_t scene_scale_percent = 100;
++  uint32_t scene_target_percent = 100;
++  uint32_t scene_path = 0;
++  uint32_t scene_msaa_samples = 1;
  };
  
  class IGraphicsSystem {
 diff --git a/src/graphics/temporal_aa.cpp b/src/graphics/temporal_aa.cpp
-index 861ab1e..bc14b41 100644
+index 861ab1ec..f8ad7117 100644
 --- a/src/graphics/temporal_aa.cpp
 +++ b/src/graphics/temporal_aa.cpp
 @@ -249,7 +249,7 @@ void CommandProcessor::TaaJitterNdcOffset(xenos::PrimitiveType primitive_type,
@@ -103,11 +113,11 @@ index 861ab1e..bc14b41 100644
      TaaUpscaleDecide();
    }
    if (TaaDebug() == 7 && taa_up_frames_ % 300 == 1) {
-@@ -339,11 +339,31 @@ void CommandProcessor::TaaUpscaleFail(const char* why) {
+@@ -339,11 +339,34 @@ void CommandProcessor::TaaUpscaleFail(const char* why) {
  }
  
  void CommandProcessor::TaaUpscaleDecide() {
-+  auto publish_scene_resolution = [this]() {
++  auto publish_scene_resolution = [this](uint32_t path, uint32_t msaa_samples = 0) {
 +    const bool squeezed = taa_frame_.up_state == 1;
 +    const uint32_t output_width = squeezed ? taa_up_.out_width : hdr_output_width_;
 +    const uint32_t output_height = squeezed ? taa_up_.out_height : hdr_output_height_;
@@ -125,37 +135,56 @@ index 861ab1e..bc14b41 100644
 +    taa_scene_render_width_ = render_width;
 +    taa_scene_render_height_ = render_height;
 +    taa_scene_scale_percent_ = scale_percent;
++    taa_scene_target_percent_ = std::clamp(REXCVAR_GET(scene_resolution_percent), 20, 100);
++    taa_scene_path_ = path;
++    taa_scene_msaa_samples_ = msaa_samples;
 +  };
    // At the scene's first draw of a frame that may be squeezed: gameplay is one
    // single-sampled surface of the output's width. The three-tile 4x MSAA worlds behind
    // the pause menu and the GPS map are not squeezed.
    taa_frame_.up_state = 2;
    if (!taa_frame_.up_armed) {
-+    publish_scene_resolution();
++    publish_scene_resolution(2);
      return;
    }
    const RegisterFile& regs = *register_file_;
-@@ -368,15 +388,18 @@ void CommandProcessor::TaaUpscaleDecide() {
+@@ -368,15 +391,31 @@ void CommandProcessor::TaaUpscaleDecide() {
          taa_frame_.up_state = 1;
        }
      }
-+    publish_scene_resolution();
++    publish_scene_resolution(
++        taa_frame_.up_state == 1 ? 1 :
++        (taa_up_.render_width >= taa_up_.out_width ? 6 : 4),
++        uint32_t(surface.msaa_samples));
++    return;
++  }
++  if (surface.msaa_samples != xenos::MsaaSamples::k1X) {
++    publish_scene_resolution(3, uint32_t(surface.msaa_samples));
++    return;
++  }
++  if (!taa_up_.out_width || !HdrHostRenderTargets()) {
++    publish_scene_resolution(5, uint32_t(surface.msaa_samples));
++    return;
++  }
++  if (surface.surface_pitch * scale_x != taa_up_.out_width) {
++    publish_scene_resolution(4, uint32_t(surface.msaa_samples));
      return;
    }
-   if (surface.msaa_samples != xenos::MsaaSamples::k1X || !taa_up_.out_width ||
-       surface.surface_pitch * scale_x != taa_up_.out_width ||
-       taa_up_.render_width >= taa_up_.out_width || !HdrHostRenderTargets()) {
-+    publish_scene_resolution();
+-  if (surface.msaa_samples != xenos::MsaaSamples::k1X || !taa_up_.out_width ||
+-      surface.surface_pitch * scale_x != taa_up_.out_width ||
+-      taa_up_.render_width >= taa_up_.out_width || !HdrHostRenderTargets()) {
++  if (taa_up_.render_width >= taa_up_.out_width) {
++    publish_scene_resolution(6, uint32_t(surface.msaa_samples));
      return;
    }
    taa_up_.scene_pitch = surface.surface_pitch;
    taa_frame_.up_state = 1;
-+  publish_scene_resolution();
++  publish_scene_resolution(1, uint32_t(surface.msaa_samples));
  }
  
  bool CommandProcessor::TaaDrawSqueezed() const {
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 951f2a6..73f62a7 100644
+index 8dfa3427..678ac19f 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
 @@ -185,6 +185,22 @@ std::atomic<uint64_t> g_sampler_reuse_count{0};
@@ -190,7 +219,7 @@ index 951f2a6..73f62a7 100644
    for (uint32_t i = 0; i < kDrawStageCount; ++i) {
      out.draw_stage_us[i] = g_draw_stage_us[i].load(std::memory_order_relaxed);
    }
-@@ -251,6 +269,127 @@ static uint64_t CounterNowMicros() {
+@@ -241,6 +259,127 @@ static uint64_t CounterNowMicros() {
                        .count());
  }
  
@@ -318,7 +347,7 @@ index 951f2a6..73f62a7 100644
  namespace {
  
  // glslang default built-in resource limits.
-@@ -1007,6 +1146,7 @@ bool VulkanCommandProcessor::SetupContext() {
+@@ -997,6 +1136,7 @@ bool VulkanCommandProcessor::SetupContext() {
    const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
    const VkDevice device = vulkan_device->device();
    const ui::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->properties();
@@ -326,7 +355,7 @@ index 951f2a6..73f62a7 100644
  
    // The unconditional inclusion of the vertex shader stage also covers the case
    // of manual index / factor buffer fetch (the system constants and the shared
-@@ -2666,6 +2806,13 @@ void VulkanCommandProcessor::ShutdownContext() {
+@@ -2656,6 +2796,13 @@ void VulkanCommandProcessor::ShutdownContext() {
  
    ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyDescriptorPool, device,
                                           shared_memory_and_edram_descriptor_pool_);
@@ -340,7 +369,7 @@ index 951f2a6..73f62a7 100644
  
    texture_cache_.reset();
  
-@@ -7576,6 +7723,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -7566,6 +7713,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
                                   await_submission > submission_completed_;
    const uint64_t wait_start_us = blocking_for_sync ? CounterNowMicros() : 0;
    CheckSubmissionFenceAndDeviceLoss(await_submission);
@@ -348,7 +377,7 @@ index 951f2a6..73f62a7 100644
    if (blocking_for_sync) {
      static uint64_t last_report_us = 0;
      static uint64_t waits = 0;
-@@ -7622,6 +7770,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+@@ -7612,6 +7760,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
      // the end of the submission (when async pipeline object creation requests
      // are fulfilled).
      deferred_command_buffer_.Reset();
@@ -356,7 +385,7 @@ index 951f2a6..73f62a7 100644
  
      // Reset cached state of the command buffer.
      last_bound_index_buffer_ = VK_NULL_HANDLE;
-@@ -7881,6 +8030,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+@@ -7871,6 +8020,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
      }
  
      SubmitBarriers(true);
@@ -364,7 +393,7 @@ index 951f2a6..73f62a7 100644
  
      assert_false(command_buffers_writable_.empty());
      CommandBuffer command_buffer = command_buffers_writable_.back();
-@@ -7990,6 +8140,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+@@ -7980,6 +8130,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
        }
        submission_direct_last_ = submission_current;
      }
@@ -376,17 +405,19 @@ index 951f2a6..73f62a7 100644
      for (VkSemaphore semaphore : current_submission_wait_semaphores_) {
        submissions_in_flight_semaphores_.emplace_back(submission_current, semaphore);
 diff --git a/src/graphics/vulkan/graphics_system.cpp b/src/graphics/vulkan/graphics_system.cpp
-index 8e04b31..eeef69e 100644
+index 8e04b315..f9e4a71c 100644
 --- a/src/graphics/vulkan/graphics_system.cpp
 +++ b/src/graphics/vulkan/graphics_system.cpp
-@@ -27,4 +27,9 @@ void VulkanGraphicsSystem::GetPerformanceCounters(
+@@ -27,6 +27,12 @@ std::string VulkanGraphicsSystem::name() const {
  void VulkanGraphicsSystem::GetPerformanceCounters(
      ::rex::system::GpuPerformanceCounters& out) const {
    GetVulkanPerformanceCounters(out);
 +  if (auto* processor = dynamic_cast<VulkanCommandProcessor*>(command_processor())) {
 +    processor->GetSceneResolution(out.scene_render_width, out.scene_render_height,
 +                                  out.scene_output_width, out.scene_output_height,
-+                                  out.scene_scale_percent);
++                                  out.scene_scale_percent, out.scene_target_percent,
++                                  out.scene_path, out.scene_msaa_samples);
 +  }
  }
  
+ void VulkanGraphicsSystem::CreateProvider(bool with_presentation) {

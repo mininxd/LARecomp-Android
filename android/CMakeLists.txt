@@ -23,6 +23,7 @@ set(MCLA_SOURCES
     src/poll_wait.cpp
     src/warp_fix.cpp
     src/button_prompts.cpp
+    src/settings_menu.cpp
     src/graphics_options.cpp
     src/pad_probe.cpp
     src/save_wait.cpp

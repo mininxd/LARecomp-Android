@@ -4628,6 +4628,8 @@ DEFINE_REX_FUNC(sub_8220CC10) {
 	return;
 }
 
+extern bool mcla_menu_populate_redirect(PPCRegister& r3);
+
 DEFINE_REX_FUNC(sub_82220308) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -4641,6 +4643,11 @@ DEFINE_REX_FUNC(sub_82220308) {
 	REX_STORE_U32(ea, ctx.r1.u32);
 	ctx.r1.u32 = ea;
 	// mr r27,r3
+	if (mcla_menu_populate_redirect(ctx.r3)) {
+		goto loc_82220318;
+	}
+	else {
+	}
 	ctx.r27.u64 = ctx.r3.u64;
 loc_82220318:
 	// li r26,0

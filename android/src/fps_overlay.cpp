@@ -40,6 +40,25 @@ namespace {
 uint64_t CounterDelta(uint64_t current, uint64_t previous) {
   return current >= previous ? current - previous : current;
 }
+
+const char* ScenePathName(uint32_t path) {
+  switch (path) {
+    case 1:
+      return "scaled";
+    case 2:
+      return "not_armed";
+    case 3:
+      return "msaa";
+    case 4:
+      return "surface_mismatch";
+    case 5:
+      return "no_targets";
+    case 6:
+      return "full_size";
+    default:
+      return "unknown";
+  }
+}
 #endif
 
 class PerfTelemetry {
@@ -326,9 +345,10 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             stage_pct[6], stage_pct[7], stage_pct[8]);
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%s scene=%ux%u output=%ux%u cpu=%.0f%% %s=%s gpu_queue=%llu us/%llu submissions | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu | idx_bind=%llu skip=%llu | samp_use=%llu reuse=%llu | stages(1/16)=pre:%d samp:%d texrt:%d pipe:%d state:%d bind:%d sync:%d rec:%d post:%d",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%s target=%u path=%s msaa=%u scene=%ux%u output=%ux%u cpu=%.0f%% %s=%s gpu_queue=%llu us/%llu submissions | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu | idx_bind=%llu skip=%llu | samp_use=%llu reuse=%llu | stages(1/16)=pre:%d samp:%d texrt:%d pipe:%d state:%d bind:%d sync:%d rec:%d post:%d",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_reading,
-            counters.scene_render_width, counters.scene_render_height,
+            counters.scene_target_percent, ScenePathName(counters.scene_path),
+            counters.scene_msaa_samples, counters.scene_render_width, counters.scene_render_height,
             counters.scene_output_width, counters.scene_output_height, cpu_pct_, gpu_log_label,
             gpu_reading,
             static_cast<unsigned long long>(delta.gpu_time_ns / 1000),

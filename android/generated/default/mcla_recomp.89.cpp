@@ -25885,6 +25885,8 @@ loc_8264F528:
 	return;
 }
 
+extern bool mcla_menu_setup_performance(PPCRegister& r3, PPCRegister& r4);
+
 DEFINE_REX_FUNC(sub_82660310) {
 	REX_FUNC_PROLOGUE();
 	uint32_t ea{};
@@ -27194,6 +27196,11 @@ loc_82660BD8:
 	// lwz r11,0(r3)
 	ctx.r11.u64 = REX_LOAD_U32(ctx.r3.u32 + 0);
 	// li r4,0
+	if (mcla_menu_setup_performance(ctx.r3, ctx.r4)) {
+		goto loc_82660C30;
+	}
+	else {
+	}
 	ctx.r4.s64 = 0;
 loc_82660C30:
 	// lwz r10,76(r11)

@@ -541,6 +541,18 @@ void MclaTickPerfOptions() {
   ApplyAmbientIfChanged(base);
 }
 
+bool MclaFsrNextStart() {
+  return FsrNextStart();
+}
+
+bool MclaFsrAvailable() {
+  return FsrOffered();
+}
+
+bool MclaUpscalingAvailable() {
+  return FsrAvailable() && rex::cvar::GetFlagByName("temporal_aa_upscale_available") != "no";
+}
+
 // Before mcla_anti_aliasing, mcla_msaa = false turned anti-aliasing off: it
 // still does while mcla_anti_aliasing isn't set (its default becomes off, which
 // isn't saved as if the player had chosen it).

@@ -109,6 +109,7 @@ std::unique_ptr<rex::system::IAudioSystem> CreateMclaAudioSystem(
 void MclaDevPadConfigure(rex::RuntimeConfig& config);
 void MclaDevPadStart(rex::ui::Window* window, rex::ui::ImGuiDrawer* imgui_drawer);
 void MclaApplyAspectRatio(rex::ui::Window* window);
+void MclaSaveMenuSettings();  // src/settings_menu.cpp
 bool MclaPrepareShadersIsRequested();  // src/shader_prepare.cpp
 void MclaShaderStorageAfterPreload(rex::Runtime* runtime);
 void MclaMigrateAntiAliasing();  // src/perf_options.cpp
@@ -1113,6 +1114,7 @@ void MclaApp::OnPostLaunchModule(rex::system::XThread* thread) {
 
 bool MclaApp::OnWindowCloseRequested() {
   MclaWaitForSaves();
+  MclaSaveMenuSettings();
   MclaPcTriggersShutdown();  // the DualSense's triggers back to slack: the process ends without further notice
   MclaPumpWakeShutdownBegins();  // the window closes now: the title is terminated next
   mcla::logx::WriteApp(4, "MCLA", "OnWindowCloseRequested: flushing logs");
