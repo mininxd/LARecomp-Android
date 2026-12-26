@@ -60,7 +60,7 @@ index a8d29176..323fbc5e 100644
  REXCVAR_DEFINE_BOOL(audio_adaptive_queue, false, "Audio",
                      "When the output runs dry after the first seconds of the game's audio (the mixer was late), "
 diff --git a/src/core/threading_posix.cpp b/src/core/threading_posix.cpp
-index 1f1927ae..3e03b128 100644
+index 1f1927ae..b20b2728 100644
 --- a/src/core/threading_posix.cpp
 +++ b/src/core/threading_posix.cpp
 @@ -13,14 +13,19 @@ static_assert(REX_PLATFORM_LINUX || REX_PLATFORM_MAC || REX_PLATFORM_PS5, "This
@@ -83,7 +83,7 @@ index 1f1927ae..3e03b128 100644
  
  #include <pthread.h>
  #if REX_PLATFORM_PS5
-@@ -92,6 +97,113 @@ void AndroidShutdown() {
+@@ -92,6 +97,115 @@ void AndroidShutdown() {
      android_libc_ = nullptr;
    }
  }
@@ -91,6 +91,7 @@ index 1f1927ae..3e03b128 100644
 +struct AndroidCpuTopology {
 +  bool heterogeneous = false;
 +  int perf_count = 0;
++  int little_count = 0;
 +  cpu_set_t perf_mask{};
 +  cpu_set_t little_mask{};
 +};
@@ -139,6 +140,7 @@ index 1f1927ae..3e03b128 100644
 +      }
 +    }
 +    topo.perf_count = perf_count;
++    topo.little_count = little_count;
 +    topo.heterogeneous = perf_count > 0 && little_count > 0;
 +  });
 +  return topo;
@@ -197,7 +199,7 @@ index 1f1927ae..3e03b128 100644
  #endif
  
  template <typename _Rep, typename _Period>
-@@ -743,6 +855,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -743,6 +857,12 @@ class PosixCondition<Thread> : public PosixConditionBase {
    }
    bool Initialize(Thread::CreationParameters params, ThreadStartData* start_data) {
      start_data->create_suspended = params.create_suspended;
@@ -210,7 +212,7 @@ index 1f1927ae..3e03b128 100644
      pthread_attr_t attr;
      if (pthread_attr_init(&attr) != 0)
        return false;
-@@ -754,7 +872,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -754,7 +874,7 @@ class PosixCondition<Thread> : public PosixConditionBase {
        }
      } else
  #endif
@@ -219,7 +221,7 @@ index 1f1927ae..3e03b128 100644
        pthread_attr_destroy(&attr);
        return false;
      }
-@@ -842,22 +960,31 @@ class PosixCondition<Thread> : public PosixConditionBase {
+@@ -842,22 +962,31 @@ class PosixCondition<Thread> : public PosixConditionBase {
  
    void set_name(const std::string& name) {
      WaitStarted();
