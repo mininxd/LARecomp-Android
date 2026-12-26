@@ -53,7 +53,7 @@ clean checkout:
     UI spin); run mobile SPIR-V optimization (`spirv_mobile_opt`) on shader
     modules before `vkCreateShaderModule`; log mobile GPU vendor architecture.
 14. `rexglue-dynamic-resolution.patch` — add hot-reload `scene_resolution_percent`
-    (25%–100%) to ReXGlue's squeezed scene rendering + direct resolve stretch
+    (20%–100%) to ReXGlue's squeezed scene rendering + direct resolve stretch
     path without requiring FSR or Vulkan 1.3, keeping HUD/menus at native size
     while scaling 3D gameplay resolution dynamically.
 15. `rexglue-android-fp16-spirv.patch` — add safe FP16 `RelaxedPrecision` ALU
@@ -109,6 +109,9 @@ clean checkout:
     texture descriptor cache key storage to avoid per-draw allocations, fast-path
     per-draw shader diagnostics, and report IssueDraw stage timings plus
     index-bind and sampler-use/reuse counters in the Android driver log.
+24. `rexglue-android-frame-telemetry.patch` — report actual scene and output
+    dimensions and scale, and collect nonblocking Vulkan timestamp pairs around
+    queue submissions for average GPU queue time in Android telemetry.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.

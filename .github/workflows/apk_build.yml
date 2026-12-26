@@ -90,7 +90,8 @@ jobs:
             rexglue-android-tbdr-engine-opt.patch \
             rexglue-android-perf-threads-vulkan.patch \
             rexglue-android-render-catalog-telemetry.patch \
-            rexglue-android-draw-hotpath-opt.patch; do
+            rexglue-android-draw-hotpath-opt.patch \
+            rexglue-android-frame-telemetry.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 

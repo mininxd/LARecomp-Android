@@ -1,0 +1,391 @@
+diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
+index cdc97fa..06d2958 100644
+--- a/include/rex/graphics/command_processor.h
++++ b/include/rex/graphics/command_processor.h
+@@ -154,6 +154,17 @@ class CommandProcessor {
+   void Pause();
+   void Resume();
+ 
++  void GetSceneResolution(uint32_t& render_width, uint32_t& render_height,
++                          uint32_t& output_width, uint32_t& output_height,
++                          uint32_t& scale_percent) const {
++    std::lock_guard<std::mutex> lock(taa_scene_resolution_mutex_);
++    render_width = taa_scene_render_width_;
++    render_height = taa_scene_render_height_;
++    output_width = taa_scene_output_width_;
++    output_height = taa_scene_output_height_;
++    scale_percent = taa_scene_scale_percent_;
++  }
++
+   bool Save(::rex::stream::ByteStream* stream);
+   bool Restore(::rex::stream::ByteStream* stream);
+ 
+@@ -427,6 +438,12 @@ class CommandProcessor {
+     uint32_t up_other_resolves = 0;
+   };
+   TaaFrame taa_frame_;
++  mutable std::mutex taa_scene_resolution_mutex_;
++  uint32_t taa_scene_render_width_ = 0;
++  uint32_t taa_scene_render_height_ = 0;
++  uint32_t taa_scene_output_width_ = 0;
++  uint32_t taa_scene_output_height_ = 0;
++  uint32_t taa_scene_scale_percent_ = 100;
+   // The constants of the motion vector pass, for the draw TaaCheckDraw found.
+   struct TaaVectorConstants {
+     // Per stencil ID (24): the current frame's clip position (row vector, the
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+index 2585cf1..15d9943 100644
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -477,6 +477,10 @@ class VulkanCommandProcessor : public CommandProcessor {
+   // the submission to await to simply check status, or pass
+   // GetCurrentSubmission() to wait for all queue operations to be completed.
+   void CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission);
++  void InitializeGpuTimer();
++  void CollectGpuTimers();
++  void BeginGpuTimer();
++  void EndGpuTimer();
+   // If is_guest_command is true, a new full frame - with full cleanup of
+   // resources and, if needed, starting capturing - is opened if pending (as
+   // opposed to simply resuming after mid-frame synchronization). Returns
+@@ -1159,6 +1163,18 @@ class VulkanCommandProcessor : public CommandProcessor {
+   uint32_t occlusion_query_cursor_ = 0;
+   bool occlusion_query_resources_available_ = false;
+   bool occlusion_query_host_active_ = false;
++  static constexpr uint32_t kGpuTimerSlotCount = 32;
++  struct GpuTimerSlot {
++    uint64_t submission = 0;
++  };
++  VkQueryPool gpu_timer_pool_ = VK_NULL_HANDLE;
++  PFN_vkCmdWriteTimestamp gpu_timer_write_timestamp_ = nullptr;
++  PFN_vkGetQueryPoolResults gpu_timer_get_results_ = nullptr;
++  double gpu_timer_tick_ns_ = 0.0;
++  uint32_t gpu_timer_valid_bits_ = 0;
++  std::array<GpuTimerSlot, kGpuTimerSlotCount> gpu_timer_slots_{};
++  uint32_t gpu_timer_next_slot_ = 0;
++  uint32_t gpu_timer_active_slot_ = UINT32_MAX;
+   std::array<uint64_t, kOcclusionQueryBitsetWords> occlusion_query_needs_reset_{};
+   std::array<uint64_t, kOcclusionQueryBitsetWords> occlusion_query_slot_recorded_{};
+   std::array<uint64_t, kMaxOcclusionQueries> occlusion_query_slot_submission_{};
+diff --git a/include/rex/system/interfaces/graphics.h b/include/rex/system/interfaces/graphics.h
+index 07fc737..b097932 100644
+--- a/include/rex/system/interfaces/graphics.h
++++ b/include/rex/system/interfaces/graphics.h
+@@ -64,8 +64,18 @@ struct GpuPerformanceCounters {
+   uint64_t index_bind_skips = 0;
+   uint64_t sampler_uses = 0;
+   uint64_t sampler_reuses = 0;
++  // Cumulative GPU elapsed time from Vulkan timestamp pairs around queue submissions.
++  // Zero when the device's graphics queue does not support timestamps.
++  uint64_t gpu_time_ns = 0;
++  uint64_t gpu_time_samples = 0;
+   // Sampled IssueDraw CPU time split by stage (1/16 draws), microseconds.
+   uint64_t draw_stage_us[10] = {};
++  // Current guest scene and output extents; 0 until a scene extent is observed.
++  uint32_t scene_render_width = 0;
++  uint32_t scene_render_height = 0;
++  uint32_t scene_output_width = 0;
++  uint32_t scene_output_height = 0;
++  uint32_t scene_scale_percent = 100;
+ };
+ 
+ class IGraphicsSystem {
+diff --git a/src/graphics/temporal_aa.cpp b/src/graphics/temporal_aa.cpp
+index 861ab1e..bc14b41 100644
+--- a/src/graphics/temporal_aa.cpp
++++ b/src/graphics/temporal_aa.cpp
+@@ -249,7 +249,7 @@ void CommandProcessor::TaaJitterNdcOffset(xenos::PrimitiveType primitive_type,
+     return;
+   }
+   ++taa_frame_.scene_draws;
+-  if (taa_frame_.up_wanted && taa_frame_.up_state == 0) {
++  if (taa_frame_.up_state == 0) {
+     TaaUpscaleDecide();
+   }
+   if (TaaDebug() == 7 && taa_up_frames_ % 300 == 1) {
+@@ -339,11 +339,31 @@ void CommandProcessor::TaaUpscaleFail(const char* why) {
+ }
+ 
+ void CommandProcessor::TaaUpscaleDecide() {
++  auto publish_scene_resolution = [this]() {
++    const bool squeezed = taa_frame_.up_state == 1;
++    const uint32_t output_width = squeezed ? taa_up_.out_width : hdr_output_width_;
++    const uint32_t output_height = squeezed ? taa_up_.out_height : hdr_output_height_;
++    const uint32_t render_width =
++        squeezed && taa_up_.render_width ? taa_up_.render_width : output_width;
++    const uint32_t render_height =
++        squeezed && taa_up_.render_height ? taa_up_.render_height : output_height;
++    const uint32_t scale_percent =
++        squeezed && output_width
++            ? std::clamp((render_width * 100 + output_width / 2) / output_width, 20u, 100u)
++            : 100u;
++    std::lock_guard<std::mutex> lock(taa_scene_resolution_mutex_);
++    taa_scene_output_width_ = output_width;
++    taa_scene_output_height_ = output_height;
++    taa_scene_render_width_ = render_width;
++    taa_scene_render_height_ = render_height;
++    taa_scene_scale_percent_ = scale_percent;
++  };
+   // At the scene's first draw of a frame that may be squeezed: gameplay is one
+   // single-sampled surface of the output's width. The three-tile 4x MSAA worlds behind
+   // the pause menu and the GPS map are not squeezed.
+   taa_frame_.up_state = 2;
+   if (!taa_frame_.up_armed) {
++    publish_scene_resolution();
+     return;
+   }
+   const RegisterFile& regs = *register_file_;
+@@ -368,15 +388,18 @@ void CommandProcessor::TaaUpscaleDecide() {
+         taa_frame_.up_state = 1;
+       }
+     }
++    publish_scene_resolution();
+     return;
+   }
+   if (surface.msaa_samples != xenos::MsaaSamples::k1X || !taa_up_.out_width ||
+       surface.surface_pitch * scale_x != taa_up_.out_width ||
+       taa_up_.render_width >= taa_up_.out_width || !HdrHostRenderTargets()) {
++    publish_scene_resolution();
+     return;
+   }
+   taa_up_.scene_pitch = surface.surface_pitch;
+   taa_frame_.up_state = 1;
++  publish_scene_resolution();
+ }
+ 
+ bool CommandProcessor::TaaDrawSqueezed() const {
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 951f2a6..73f62a7 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -185,6 +185,22 @@ std::atomic<uint64_t> g_sampler_reuse_count{0};
+ std::atomic<uint64_t> g_resolve_count{0};
+ std::atomic<uint64_t> g_clear_rect_count{0};
+ std::atomic<uint64_t> g_placeholder_skip_count{0};
++std::atomic<uint64_t> g_gpu_time_ns{0};
++std::atomic<uint64_t> g_gpu_time_samples{0};
++
++struct GpuTimerTimestamp {
++  PFN_vkCmdWriteTimestamp write_timestamp;
++  VkQueryPool pool;
++  uint32_t query;
++  VkPipelineStageFlagBits stage;
++};
++
++void GpuTimerTimestampCallback(VkCommandBuffer command_buffer, const void* data) {
++  GpuTimerTimestamp timestamp;
++  std::memcpy(&timestamp, data, sizeof(timestamp));
++  timestamp.write_timestamp(command_buffer, timestamp.stage, timestamp.pool, timestamp.query);
++}
++
+ uint64_t HostDrawCounter() {
+   return g_host_draw_counter.load(std::memory_order_relaxed);
+ }
+@@ -230,6 +246,8 @@ void GetVulkanPerformanceCounters(::rex::system::GpuPerformanceCounters& out) {
+   out.index_bind_skips = g_index_bind_skip_count.load(std::memory_order_relaxed);
+   out.sampler_uses = g_sampler_use_count.load(std::memory_order_relaxed);
+   out.sampler_reuses = g_sampler_reuse_count.load(std::memory_order_relaxed);
++  out.gpu_time_ns = g_gpu_time_ns.load(std::memory_order_relaxed);
++  out.gpu_time_samples = g_gpu_time_samples.load(std::memory_order_relaxed);
+   for (uint32_t i = 0; i < kDrawStageCount; ++i) {
+     out.draw_stage_us[i] = g_draw_stage_us[i].load(std::memory_order_relaxed);
+   }
+@@ -251,6 +269,127 @@ static uint64_t CounterNowMicros() {
+                       .count());
+ }
+ 
++void VulkanCommandProcessor::InitializeGpuTimer() {
++#if REX_PLATFORM_ANDROID
++  const ui::vulkan::VulkanDevice* const vulkan_device = GetVulkanDevice();
++  const ui::vulkan::VulkanInstance* const instance = vulkan_device->vulkan_instance();
++  VkPhysicalDeviceProperties properties = {};
++  instance->functions().vkGetPhysicalDeviceProperties(vulkan_device->physical_device(),
++                                                      &properties);
++  if (!(properties.limits.timestampPeriod > 0.0f)) {
++    return;
++  }
++
++  uint32_t queue_family_count = 0;
++  instance->functions().vkGetPhysicalDeviceQueueFamilyProperties(
++      vulkan_device->physical_device(), &queue_family_count, nullptr);
++  std::vector<VkQueueFamilyProperties> queue_families(queue_family_count);
++  instance->functions().vkGetPhysicalDeviceQueueFamilyProperties(
++      vulkan_device->physical_device(), &queue_family_count, queue_families.data());
++  const uint32_t queue_family = vulkan_device->queue_family_graphics_compute();
++  if (queue_family >= queue_families.size() || !queue_families[queue_family].timestampValidBits) {
++    return;
++  }
++
++  auto get_device_proc_addr = reinterpret_cast<PFN_vkGetDeviceProcAddr>(
++      instance->functions().vkGetInstanceProcAddr(instance->instance(), "vkGetDeviceProcAddr"));
++  if (!get_device_proc_addr) {
++    return;
++  }
++  const VkDevice device = vulkan_device->device();
++  gpu_timer_write_timestamp_ = reinterpret_cast<PFN_vkCmdWriteTimestamp>(
++      get_device_proc_addr(device, "vkCmdWriteTimestamp"));
++  gpu_timer_get_results_ = reinterpret_cast<PFN_vkGetQueryPoolResults>(
++      get_device_proc_addr(device, "vkGetQueryPoolResults"));
++  VkQueryPoolCreateInfo pool_info = {VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
++  pool_info.queryType = VK_QUERY_TYPE_TIMESTAMP;
++  pool_info.queryCount = 2 * kGpuTimerSlotCount;
++  if (!gpu_timer_write_timestamp_ || !gpu_timer_get_results_ ||
++      vulkan_device->functions().vkCreateQueryPool(device, &pool_info, nullptr,
++                                                   &gpu_timer_pool_) != VK_SUCCESS) {
++    gpu_timer_pool_ = VK_NULL_HANDLE;
++    gpu_timer_write_timestamp_ = nullptr;
++    gpu_timer_get_results_ = nullptr;
++    return;
++  }
++  gpu_timer_tick_ns_ = double(properties.limits.timestampPeriod);
++  gpu_timer_valid_bits_ = queue_families[queue_family].timestampValidBits;
++  REXGPU_INFO("Vulkan queue timestamp timing enabled (period={} ns, valid bits={})",
++              gpu_timer_tick_ns_, gpu_timer_valid_bits_);
++#endif
++}
++
++void VulkanCommandProcessor::CollectGpuTimers() {
++#if REX_PLATFORM_ANDROID
++  if (gpu_timer_pool_ == VK_NULL_HANDLE || !gpu_timer_get_results_) {
++    return;
++  }
++  const VkDevice device = GetVulkanDevice()->device();
++  for (uint32_t slot_index = 0; slot_index < kGpuTimerSlotCount; ++slot_index) {
++    GpuTimerSlot& slot = gpu_timer_slots_[slot_index];
++    if (!slot.submission || slot.submission > submission_completed_) {
++      continue;
++    }
++    uint64_t timestamps[2] = {};
++    const VkResult result = gpu_timer_get_results_(device, gpu_timer_pool_, 2 * slot_index, 2,
++                                                   sizeof(timestamps), timestamps,
++                                                   sizeof(uint64_t), VK_QUERY_RESULT_64_BIT);
++    slot.submission = 0;
++    if (result != VK_SUCCESS) {
++      continue;
++    }
++    uint64_t tick_delta = timestamps[1] - timestamps[0];
++    if (gpu_timer_valid_bits_ < 64) {
++      tick_delta &= (UINT64_C(1) << gpu_timer_valid_bits_) - 1;
++    }
++    if (!tick_delta) {
++      continue;
++    }
++    const uint64_t elapsed_ns = uint64_t(double(tick_delta) * gpu_timer_tick_ns_ + 0.5);
++    if (elapsed_ns) {
++      g_gpu_time_ns.fetch_add(elapsed_ns, std::memory_order_relaxed);
++      g_gpu_time_samples.fetch_add(1, std::memory_order_relaxed);
++    }
++  }
++#endif
++}
++
++void VulkanCommandProcessor::BeginGpuTimer() {
++#if REX_PLATFORM_ANDROID
++  gpu_timer_active_slot_ = UINT32_MAX;
++  if (gpu_timer_pool_ == VK_NULL_HANDLE || !gpu_timer_write_timestamp_) {
++    return;
++  }
++  for (uint32_t offset = 0; offset < kGpuTimerSlotCount; ++offset) {
++    const uint32_t slot_index = (gpu_timer_next_slot_ + offset) % kGpuTimerSlotCount;
++    if (gpu_timer_slots_[slot_index].submission) {
++      continue;
++    }
++    gpu_timer_active_slot_ = slot_index;
++    gpu_timer_next_slot_ = (slot_index + 1) % kGpuTimerSlotCount;
++    deferred_command_buffer_.CmdVkResetQueryPool(gpu_timer_pool_, slot_index * 2, 2);
++    const GpuTimerTimestamp timestamp = {gpu_timer_write_timestamp_, gpu_timer_pool_,
++                                         slot_index * 2, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT};
++    deferred_command_buffer_.CmdExternalCallback(GpuTimerTimestampCallback, &timestamp,
++                                                 sizeof(timestamp));
++    return;
++  }
++#endif
++}
++
++void VulkanCommandProcessor::EndGpuTimer() {
++#if REX_PLATFORM_ANDROID
++  if (gpu_timer_active_slot_ == UINT32_MAX || !gpu_timer_write_timestamp_) {
++    return;
++  }
++  const GpuTimerTimestamp timestamp = {gpu_timer_write_timestamp_, gpu_timer_pool_,
++                                       gpu_timer_active_slot_ * 2 + 1,
++                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT};
++  deferred_command_buffer_.CmdExternalCallback(GpuTimerTimestampCallback, &timestamp,
++                                               sizeof(timestamp));
++#endif
++}
++
+ namespace {
+ 
+ // glslang default built-in resource limits.
+@@ -1007,6 +1146,7 @@ bool VulkanCommandProcessor::SetupContext() {
+   const ui::vulkan::VulkanDevice::Functions& dfn = vulkan_device->functions();
+   const VkDevice device = vulkan_device->device();
+   const ui::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->properties();
++  InitializeGpuTimer();
+ 
+   // The unconditional inclusion of the vertex shader stage also covers the case
+   // of manual index / factor buffer fetch (the system constants and the shared
+@@ -2666,6 +2806,13 @@ void VulkanCommandProcessor::ShutdownContext() {
+ 
+   ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyDescriptorPool, device,
+                                          shared_memory_and_edram_descriptor_pool_);
++  ui::vulkan::util::DestroyAndNullHandle(dfn.vkDestroyQueryPool, device, gpu_timer_pool_);
++  gpu_timer_write_timestamp_ = nullptr;
++  gpu_timer_get_results_ = nullptr;
++  gpu_timer_active_slot_ = UINT32_MAX;
++  gpu_timer_valid_bits_ = 0;
++  gpu_timer_tick_ns_ = 0.0;
++  gpu_timer_slots_ = {};
+ 
+   texture_cache_.reset();
+ 
+@@ -7576,6 +7723,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+                                  await_submission > submission_completed_;
+   const uint64_t wait_start_us = blocking_for_sync ? CounterNowMicros() : 0;
+   CheckSubmissionFenceAndDeviceLoss(await_submission);
++  CollectGpuTimers();
+   if (blocking_for_sync) {
+     static uint64_t last_report_us = 0;
+     static uint64_t waits = 0;
+@@ -7622,6 +7770,7 @@ bool VulkanCommandProcessor::BeginSubmission(bool is_guest_command) {
+     // the end of the submission (when async pipeline object creation requests
+     // are fulfilled).
+     deferred_command_buffer_.Reset();
++    BeginGpuTimer();
+ 
+     // Reset cached state of the command buffer.
+     last_bound_index_buffer_ = VK_NULL_HANDLE;
+@@ -7881,6 +8030,7 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+     }
+ 
+     SubmitBarriers(true);
++    EndGpuTimer();
+ 
+     assert_false(command_buffers_writable_.empty());
+     CommandBuffer command_buffer = command_buffers_writable_.back();
+@@ -7990,6 +8140,10 @@ bool VulkanCommandProcessor::EndSubmission(bool is_swap) {
+       }
+       submission_direct_last_ = submission_current;
+     }
++    if (gpu_timer_active_slot_ != UINT32_MAX) {
++      gpu_timer_slots_[gpu_timer_active_slot_].submission = submission_current;
++      gpu_timer_active_slot_ = UINT32_MAX;
++    }
+     current_submission_wait_stage_masks_.clear();
+     for (VkSemaphore semaphore : current_submission_wait_semaphores_) {
+       submissions_in_flight_semaphores_.emplace_back(submission_current, semaphore);
+diff --git a/src/graphics/vulkan/graphics_system.cpp b/src/graphics/vulkan/graphics_system.cpp
+index f41c4d5..574df65 100644
+--- a/src/graphics/vulkan/graphics_system.cpp
++++ b/src/graphics/vulkan/graphics_system.cpp
+@@ -30,6 +30,9 @@ void VulkanGraphicsSystem::GetPerformanceCounters(
+   if (auto* processor = dynamic_cast<VulkanCommandProcessor*>(command_processor())) {
+     processor->GetPipelineCreationStats(out.pipeline_queue_depth, out.pipelines_created,
+                                         out.pipeline_create_us);
++    processor->GetSceneResolution(out.scene_render_width, out.scene_render_height,
++                                  out.scene_output_width, out.scene_output_height,
++                                  out.scene_scale_percent);
+   }
+ }
+ 

@@ -3,7 +3,6 @@
 #ifdef __ANDROID__
 
 #include "android_log.h"
-#include "dynamic_resolution.h"
 #include "fps_counter.h"
 #include "vulkan_perf_counters.h"
 
@@ -46,40 +45,21 @@ uint64_t CounterDelta(uint64_t current, uint64_t previous) {
 class PerfTelemetry {
  public:
   float SampleCpuPercent() {
-    {
-      std::ifstream f("/proc/stat");
-      std::string line;
-      if (std::getline(f, line)) {
-        unsigned long long user = 0, nice = 0, sys = 0, idle = 0, iowait = 0, irq = 0,
-                           softirq = 0;
-        if (std::sscanf(line.c_str(), "cpu %llu %llu %llu %llu %llu %llu %llu", &user, &nice,
-                        &sys, &idle, &iowait, &irq, &softirq) >= 7) {
-          const uint64_t total = user + nice + sys + idle + iowait + irq + softirq;
-          const uint64_t work = user + nice + sys;
-          if (prev_cpu_total_ > 0 && total > prev_cpu_total_ && work >= prev_cpu_work_) {
-            const uint64_t td = total - prev_cpu_total_;
-            const uint64_t wd = work - prev_cpu_work_;
-            last_cpu_pct_ = std::clamp(float(wd) * 100.0f / float(td), 0.0f, 100.0f);
-          }
-          prev_cpu_total_ = total;
-          prev_cpu_work_ = work;
-          return last_cpu_pct_;
-        }
-      }
-    }
     struct timespec ts_wall {}, ts_proc {};
-    clock_gettime(CLOCK_MONOTONIC, &ts_wall);
-    clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts_proc);
-    const int64_t now_wall = int64_t(ts_wall.tv_sec) * 1000 + ts_wall.tv_nsec / 1000000;
-    const int64_t now_proc = int64_t(ts_proc.tv_sec) * 1000 + ts_proc.tv_nsec / 1000000;
-    if (prev_wall_ms_ > 0 && now_wall > prev_wall_ms_ && now_proc >= prev_proc_ms_) {
+    if (clock_gettime(CLOCK_MONOTONIC, &ts_wall) != 0 ||
+        clock_gettime(CLOCK_PROCESS_CPUTIME_ID, &ts_proc) != 0) {
+      return last_cpu_pct_;
+    }
+    const int64_t now_wall = int64_t(ts_wall.tv_sec) * 1'000'000'000 + ts_wall.tv_nsec;
+    const int64_t now_proc = int64_t(ts_proc.tv_sec) * 1'000'000'000 + ts_proc.tv_nsec;
+    if (prev_wall_ns_ > 0 && now_wall > prev_wall_ns_ && now_proc >= prev_proc_ns_) {
       const int cores = std::max(1, SDL_GetNumLogicalCPUCores());
-      const float pct = float(now_proc - prev_proc_ms_) * 100.0f /
-                        (float(now_wall - prev_wall_ms_) * float(cores));
+      const float pct = float(now_proc - prev_proc_ns_) * 100.0f /
+                        (float(now_wall - prev_wall_ns_) * float(cores));
       last_cpu_pct_ = std::clamp(pct, 0.0f, 100.0f);
     }
-    prev_wall_ms_ = now_wall;
-    prev_proc_ms_ = now_proc;
+    prev_wall_ns_ = now_wall;
+    prev_proc_ns_ = now_proc;
     return last_cpu_pct_;
   }
 
@@ -90,6 +70,20 @@ class PerfTelemetry {
       return gpu;
     }
     return -1.0f;
+  }
+
+  float SampleGpuVulkanMs(const VulkanPerformanceCounters& counters) {
+    if (have_gpu_time_sample_ && counters.gpu_time_samples > prev_gpu_time_samples_) {
+      const uint64_t elapsed_ns = CounterDelta(counters.gpu_time_ns, prev_gpu_time_ns_);
+      const uint64_t samples = counters.gpu_time_samples - prev_gpu_time_samples_;
+      if (samples) {
+        last_gpu_vulkan_ms_ = float(double(elapsed_ns) / double(samples) / 1'000'000.0);
+      }
+    }
+    prev_gpu_time_ns_ = counters.gpu_time_ns;
+    prev_gpu_time_samples_ = counters.gpu_time_samples;
+    have_gpu_time_sample_ = true;
+    return last_gpu_vulkan_ms_;
   }
 
  private:
@@ -163,12 +157,14 @@ class PerfTelemetry {
     return false;
   }
 
-  uint64_t prev_cpu_total_ = 0;
-  uint64_t prev_cpu_work_ = 0;
-  int64_t prev_wall_ms_ = 0;
-  int64_t prev_proc_ms_ = 0;
+  int64_t prev_wall_ns_ = 0;
+  int64_t prev_proc_ns_ = 0;
   float last_cpu_pct_ = 0.0f;
   float smoothed_gpu_pct_ = -1.0f;
+  uint64_t prev_gpu_time_ns_ = 0;
+  uint64_t prev_gpu_time_samples_ = 0;
+  float last_gpu_vulkan_ms_ = -1.0f;
+  bool have_gpu_time_sample_ = false;
   bool gpu_sysfs_checked_ = false;
   std::string gpu_sysfs_path_;
   bool gpu_sysfs_pair_ = false;
@@ -218,13 +214,35 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       const double disp_fps = (game.samples > 0 && game.fps > 0.05) ? game.fps : fps_;
       const double disp_ms =
           (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
+      VulkanPerformanceCounters counters;
+      graphics->GetPerformanceCounters(counters);
+      counters_ = counters;
       cpu_pct_ = perf_.SampleCpuPercent();
       gpu_pct_ = perf_.SampleGpuPercent();
+      gpu_vulkan_ms_ = perf_.SampleGpuVulkanMs(counters);
+      char gpu_reading[32];
+      if (gpu_pct_ >= 0.0f) {
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "%.0f%%", gpu_pct_);
+      } else if (gpu_vulkan_ms_ >= 0.0f) {
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "%.1fms", gpu_vulkan_ms_);
+      } else {
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "N/A");
+      }
+      const bool have_scene_resolution =
+          counters.scene_render_width && counters.scene_render_height &&
+          counters.scene_output_width && counters.scene_output_height;
+      char res_reading[16];
+      if (have_scene_resolution) {
+        std::snprintf(res_reading, sizeof(res_reading), "%u%%", counters.scene_scale_percent);
+      } else {
+        std::snprintf(res_reading, sizeof(res_reading), "N/A");
+      }
+      const char* gpu_log_label =
+          gpu_pct_ >= 0.0f ? "gpu_util" : (gpu_vulkan_ms_ >= 0.0f ? "gpu_queue_avg" : "gpu");
+      const char* gpu_overlay_label = gpu_pct_ >= 0.0f ? "GPU" : "GPU queue avg";
 
       if (logging && now - logged_ >= std::chrono::seconds(5)) {
         logged_ = now;
-        VulkanPerformanceCounters counters;
-        graphics->GetPerformanceCounters(counters);
         VulkanPerformanceCounters delta{
             CounterDelta(counters.pipeline_waits, last_counters_.pipeline_waits),
             CounterDelta(counters.pipeline_wait_us, last_counters_.pipeline_wait_us),
@@ -259,6 +277,14 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         delta.sampler_uses = CounterDelta(counters.sampler_uses, last_counters_.sampler_uses);
         delta.sampler_reuses =
             CounterDelta(counters.sampler_reuses, last_counters_.sampler_reuses);
+        delta.gpu_time_ns = CounterDelta(counters.gpu_time_ns, last_counters_.gpu_time_ns);
+        delta.gpu_time_samples =
+            CounterDelta(counters.gpu_time_samples, last_counters_.gpu_time_samples);
+        delta.scene_render_width = counters.scene_render_width;
+        delta.scene_render_height = counters.scene_render_height;
+        delta.scene_output_width = counters.scene_output_width;
+        delta.scene_output_height = counters.scene_output_height;
+        delta.scene_scale_percent = counters.scene_scale_percent;
         uint64_t stage_total_us = 0;
         for (int i = 0; i < 10; ++i) {
           delta.draw_stage_us[i] =
@@ -298,12 +324,16 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             delta.index_bind_skips, delta.sampler_uses, delta.sampler_reuses, stage_pct[0],
             stage_pct[1], stage_pct[2], stage_pct[3], stage_pct[4], stage_pct[5],
             stage_pct[6], stage_pct[7], stage_pct[8]);
-        const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%s%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu | idx_bind=%llu skip=%llu | samp_use=%llu reuse=%llu | stages(1/16)=pre:%d samp:%d texrt:%d pipe:%d state:%d bind:%d sync:%d rec:%d post:%d",
-            fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
-            cpu_pct_, gpu_pct_ < 0 ? "unavailable " : "", gpu_pct_ < 0 ? 0.0 : gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%s scene=%ux%u output=%ux%u cpu=%.0f%% %s=%s gpu_queue=%llu us/%llu submissions | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu | idx_bind=%llu skip=%llu | samp_use=%llu reuse=%llu | stages(1/16)=pre:%d samp:%d texrt:%d pipe:%d state:%d bind:%d sync:%d rec:%d post:%d",
+            fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_reading,
+            counters.scene_render_width, counters.scene_render_height,
+            counters.scene_output_width, counters.scene_output_height, cpu_pct_, gpu_log_label,
+            gpu_reading,
+            static_cast<unsigned long long>(delta.gpu_time_ns / 1000),
+            static_cast<unsigned long long>(delta.gpu_time_samples),
+            static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
             static_cast<unsigned long long>(delta.submission_thread_wait_us),
             static_cast<unsigned long long>(delta.submission_thread_waits),
@@ -346,8 +376,8 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             last_perf_error_ = (psev == mcla::logx::ObjSeverity::Error);
             mcla::logx::WriteObject(
                 psev, "PERF",
-                "Frame pacing bottleneck: game=%.1f FPS p95=%.1f ms (present=%.1f FPS res=%u%% cpu=%.0f%% gpu=%.0f%%)",
-                game.fps, game.p95_ms, fps_, res_pct, cpu_pct_, gpu_pct_);
+                "Frame pacing bottleneck: game=%.1f FPS p95=%.1f ms (present=%.1f FPS res=%s cpu=%.0f%% %s=%s)",
+                game.fps, game.p95_ms, fps_, res_reading, cpu_pct_, gpu_log_label, gpu_reading);
           }
         }
       }
@@ -360,18 +390,36 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
           (disp_fps > 0.05) ? (1000.0 / disp_fps) : (p50_ > 0.0 ? p50_ : 0.0);
       const int fps_i = std::max(0, int(std::lround(disp_fps)));
       const int cpu_i = std::clamp(int(std::lround(cpu_pct_)), 0, 100);
-      const int gpu_i = gpu_pct_ < 0 ? -1 : std::clamp(int(std::lround(gpu_pct_)), 0, 100);
-      const unsigned res_pct = CurrentDynamicResolutionPercent();
-      char text[160];
-      char gpu_text[16];
-      if (gpu_i < 0) {
-        std::snprintf(gpu_text, sizeof(gpu_text), "N/A");
+      char gpu_reading[32];
+      if (gpu_pct_ >= 0.0f) {
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "%.0f%%", gpu_pct_);
+      } else if (gpu_vulkan_ms_ >= 0.0f) {
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "%.1fms", gpu_vulkan_ms_);
       } else {
-        std::snprintf(gpu_text, sizeof(gpu_text), "%d%%", gpu_i);
+        std::snprintf(gpu_reading, sizeof(gpu_reading), "N/A");
       }
-      std::snprintf(text, sizeof(text),
-                    "FPS: %d (%.1f ms)  |  Res: %u%%  |  CPU: %d%%  |  GPU: %s",
-                    fps_i, disp_ms, res_pct, cpu_i, gpu_text);
+      const bool have_scene_resolution =
+          counters_.scene_render_width && counters_.scene_render_height &&
+          counters_.scene_output_width && counters_.scene_output_height;
+      char res_reading[16];
+      if (have_scene_resolution) {
+        std::snprintf(res_reading, sizeof(res_reading), "%u%%", counters_.scene_scale_percent);
+      } else {
+        std::snprintf(res_reading, sizeof(res_reading), "N/A");
+      }
+      const char* gpu_overlay_label = gpu_pct_ >= 0.0f ? "GPU" : "GPU queue avg/submission";
+      char text[192];
+      if (have_scene_resolution) {
+        std::snprintf(text, sizeof(text),
+                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: %ux%u, output %ux%u (%s)",
+                      fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading,
+                      counters_.scene_render_width, counters_.scene_render_height,
+                      counters_.scene_output_width, counters_.scene_output_height, res_reading);
+      } else {
+        std::snprintf(text, sizeof(text),
+                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: N/A",
+                      fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading);
+      }
 
       // Copy mc3dr DisplayLogsOverlay top-right dark rounded pill styling.
       const float k = std::max(1.0f, ImGui::GetFontSize() / 13.0f);
@@ -397,9 +445,10 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
  private:
   std::chrono::steady_clock::time_point sampled_{}, logged_{}, perf_logged_{};
   double fps_ = 0, p50_ = 0, p95_ = 0;
-  float cpu_pct_ = 0.0f, gpu_pct_ = 0.0f;
+  float cpu_pct_ = 0.0f, gpu_pct_ = -1.0f, gpu_vulkan_ms_ = -1.0f;
   bool last_perf_error_ = false;
   VulkanPerformanceCounters last_counters_{};
+  VulkanPerformanceCounters counters_{};
   PerfTelemetry perf_{};
 };
 
