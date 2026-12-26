@@ -225,7 +225,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         logged_ = now;
         VulkanPerformanceCounters counters;
         graphics->GetPerformanceCounters(counters);
-        const VulkanPerformanceCounters delta{
+        VulkanPerformanceCounters delta{
             CounterDelta(counters.pipeline_waits, last_counters_.pipeline_waits),
             CounterDelta(counters.pipeline_wait_us, last_counters_.pipeline_wait_us),
             CounterDelta(counters.submission_thread_waits,
@@ -253,6 +253,27 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             CounterDelta(counters.shm_uploaded_bytes, last_counters_.shm_uploaded_bytes),
             CounterDelta(counters.shm_hot_uploaded_bytes, last_counters_.shm_hot_uploaded_bytes),
             CounterDelta(counters.shm_hot_pages, last_counters_.shm_hot_pages)};
+        delta.index_binds = CounterDelta(counters.index_binds, last_counters_.index_binds);
+        delta.index_bind_skips =
+            CounterDelta(counters.index_bind_skips, last_counters_.index_bind_skips);
+        delta.sampler_uses = CounterDelta(counters.sampler_uses, last_counters_.sampler_uses);
+        delta.sampler_reuses =
+            CounterDelta(counters.sampler_reuses, last_counters_.sampler_reuses);
+        uint64_t stage_total_us = 0;
+        for (int i = 0; i < 10; ++i) {
+          delta.draw_stage_us[i] =
+              CounterDelta(counters.draw_stage_us[i], last_counters_.draw_stage_us[i]);
+          if (i < 9) {
+            stage_total_us += delta.draw_stage_us[i];
+          }
+        }
+        int stage_pct[9] = {};
+        if (stage_total_us > 0) {
+          for (int i = 0; i < 9; ++i) {
+            stage_pct[i] = int((delta.draw_stage_us[i] * 100 + stage_total_us / 2) /
+                               stage_total_us);
+          }
+        }
         last_counters_ = counters;
         const double area_saved_pct =
             delta.full_area_pixels > 0
@@ -264,18 +285,23 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             "Vulkan telemetry (5s): pipeline waits={} ({} us), submission handoff waits={} ({} us), "
             "fence waits={} ({} us), submissions={} ({} us), draws={} host_draws={} culled={} "
             "desc_hits={} rp={} occ_q={} rp_dontcare={} area_saved={:.1f}% draw_cpu={} us "
-            "resolves={} clears={} pskip={} shm={} KB hot_shm={} KB hot_pages={}",
+            "resolves={} clears={} pskip={} shm={} KB hot_shm={} KB hot_pages={} "
+            "index_binds={} skips={} sampler_uses={} reuses={} "
+            "stage%(1/16)=[{},{},{},{},{},{},{},{},{}]",
             delta.pipeline_waits, delta.pipeline_wait_us, delta.submission_thread_waits,
             delta.submission_thread_wait_us, delta.fence_waits, delta.fence_wait_us,
             delta.submissions, delta.submit_us, delta.draws, delta.host_draws,
             delta.culled_draws, delta.desc_cache_hits, delta.render_passes, delta.occ_queries,
             delta.rp_load_dont_care, area_saved_pct, delta.draw_cpu_us, delta.resolves,
             delta.clear_rects, delta.placeholder_skips, delta.shm_uploaded_bytes >> 10,
-            delta.shm_hot_uploaded_bytes >> 10, delta.shm_hot_pages);
+            delta.shm_hot_uploaded_bytes >> 10, delta.shm_hot_pages, delta.index_binds,
+            delta.index_bind_skips, delta.sampler_uses, delta.sampler_reuses, stage_pct[0],
+            stage_pct[1], stage_pct[2], stage_pct[3], stage_pct[4], stage_pct[5],
+            stage_pct[6], stage_pct[7], stage_pct[8]);
         const unsigned res_pct = CurrentDynamicResolutionPercent();
         mcla::logx::WriteDriver(
             "INFO", "RUNTIME",
-            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%s%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu",
+            "present=%.2f FPS p50=%.2fms p95=%.2fms (%zu samples) | game=%.1f FPS p95=%.1fms (%zu samples) | res=%u%% cpu=%.0f%% gpu=%s%.0f%% | pipeline_wait=%llu us/%llu | submission_handoff=%llu us/%llu | fence_wait=%llu us/%llu | submits=%llu/%llu us | draw_cpu=%llu us draws=%llu/%llu culled=%llu desc_hits=%llu rp=%llu occ_q=%llu dontcare=%llu area_saved=%.1f%% | resolves=%llu clears=%llu pskip=%llu shm=%llu/%llu KB hot_pages=%llu | idx_bind=%llu skip=%llu | samp_use=%llu reuse=%llu | stages(1/16)=pre:%d samp:%d texrt:%d pipe:%d state:%d bind:%d sync:%d rec:%d post:%d",
             fps_, p50_, p95_, times.size(), game.fps, game.p95_ms, game.samples, res_pct,
             cpu_pct_, gpu_pct_ < 0 ? "unavailable " : "", gpu_pct_ < 0 ? 0.0 : gpu_pct_, static_cast<unsigned long long>(delta.pipeline_wait_us),
             static_cast<unsigned long long>(delta.pipeline_waits),
@@ -299,7 +325,13 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
             static_cast<unsigned long long>(delta.placeholder_skips),
             static_cast<unsigned long long>(delta.shm_uploaded_bytes >> 10),
             static_cast<unsigned long long>(delta.shm_hot_uploaded_bytes >> 10),
-            static_cast<unsigned long long>(delta.shm_hot_pages));
+            static_cast<unsigned long long>(delta.shm_hot_pages),
+            static_cast<unsigned long long>(delta.index_binds),
+            static_cast<unsigned long long>(delta.index_bind_skips),
+            static_cast<unsigned long long>(delta.sampler_uses),
+            static_cast<unsigned long long>(delta.sampler_reuses),
+            stage_pct[0], stage_pct[1], stage_pct[2], stage_pct[3], stage_pct[4], stage_pct[5],
+            stage_pct[6], stage_pct[7], stage_pct[8]);
         std::string phase_summary;
         if (ConsumeRenderPhaseSummary(phase_summary)) {
           mcla::logx::WriteDriver("INFO", "PHASES", "%s", phase_summary.c_str());

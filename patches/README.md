@@ -102,6 +102,13 @@ clean checkout:
     threshold to 150 ms, track every unique shader/pipeline, texture creation,
     resolve/clear, placeholder skip, omitted memexport, cull breakdown,
     SharedMemory upload/hot-page counters, and top-shader 5s telemetry (`[DIAG]`).
+23. `rexglue-android-draw-hotpath-opt.patch` — cache resolved sampler bindings
+    across adjacent draws within a submission (keyed by shader, fetch constants,
+    TAA LOD bias, and anisotropy override), suppress redundant
+    `vkCmdBindIndexBuffer` calls with state reset at each submission, reuse
+    texture descriptor cache key storage to avoid per-draw allocations, fast-path
+    per-draw shader diagnostics, and report IssueDraw stage timings plus
+    index-bind and sampler-use/reuse counters in the Android driver log.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.
