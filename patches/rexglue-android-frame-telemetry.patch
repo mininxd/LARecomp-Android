@@ -117,7 +117,7 @@ index 861ab1ec..f8ad7117 100644
  }
  
  void CommandProcessor::TaaUpscaleDecide() {
-+  auto publish_scene_resolution = [this](uint32_t path, uint32_t msaa_samples = 0) {
++  auto publish_scene_resolution = [this](uint32_t path, uint32_t msaa_samples = 1) {
 +    const bool squeezed = taa_frame_.up_state == 1;
 +    const uint32_t output_width = squeezed ? taa_up_.out_width : hdr_output_width_;
 +    const uint32_t output_height = squeezed ? taa_up_.out_height : hdr_output_height_;
@@ -155,31 +155,31 @@ index 861ab1ec..f8ad7117 100644
 +    publish_scene_resolution(
 +        taa_frame_.up_state == 1 ? 1 :
 +        (taa_up_.render_width >= taa_up_.out_width ? 6 : 4),
-+        uint32_t(surface.msaa_samples));
++        1u << uint32_t(surface.msaa_samples));
 +    return;
 +  }
 +  if (surface.msaa_samples != xenos::MsaaSamples::k1X) {
-+    publish_scene_resolution(3, uint32_t(surface.msaa_samples));
++    publish_scene_resolution(3, 1u << uint32_t(surface.msaa_samples));
 +    return;
 +  }
 +  if (!taa_up_.out_width || !HdrHostRenderTargets()) {
-+    publish_scene_resolution(5, uint32_t(surface.msaa_samples));
++    publish_scene_resolution(5, 1u << uint32_t(surface.msaa_samples));
 +    return;
 +  }
 +  if (surface.surface_pitch * scale_x != taa_up_.out_width) {
-+    publish_scene_resolution(4, uint32_t(surface.msaa_samples));
++    publish_scene_resolution(4, 1u << uint32_t(surface.msaa_samples));
      return;
    }
 -  if (surface.msaa_samples != xenos::MsaaSamples::k1X || !taa_up_.out_width ||
 -      surface.surface_pitch * scale_x != taa_up_.out_width ||
 -      taa_up_.render_width >= taa_up_.out_width || !HdrHostRenderTargets()) {
 +  if (taa_up_.render_width >= taa_up_.out_width) {
-+    publish_scene_resolution(6, uint32_t(surface.msaa_samples));
++    publish_scene_resolution(6, 1u << uint32_t(surface.msaa_samples));
      return;
    }
    taa_up_.scene_pitch = surface.surface_pitch;
    taa_frame_.up_state = 1;
-+  publish_scene_resolution(1, uint32_t(surface.msaa_samples));
++  publish_scene_resolution(1, 1u << uint32_t(surface.msaa_samples));
  }
  
  bool CommandProcessor::TaaDrawSqueezed() const {
