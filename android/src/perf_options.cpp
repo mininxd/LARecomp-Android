@@ -584,6 +584,30 @@ uint32_t MclaRenderPhasesToSkip() {
 // measured; Low 12.3% and Lowest 26.9% on the integrated Radeon), at the price of every
 // sun shadow.
 void MclaApplyPreset() {
+#if REX_PLATFORM_ANDROID
+  // The pause menu can be unreachable on slower devices. Apply these values
+  // after config loading so a saved high-detail value cannot block startup.
+  constexpr std::pair<const char*, const char*> kAndroidGraphicsDefaults[] = {
+      {"mcla_shadows", "false"},
+      {"mcla_foliage_shadows", "false"},
+      {"mcla_city_lod", "0.5"},
+      {"mcla_traffic_lod", "0.5"},
+      {"mcla_traffic_distance", "250"},
+      {"mcla_pedestrians", "0.5"},
+      {"mcla_parked_cars", "0.5"},
+      {"mcla_anti_aliasing", "off"},
+      {"mcla_fullscreen_blur", "false"},
+  };
+  for (const auto& [name, value] : kAndroidGraphicsDefaults) {
+    if (!rex::cvar::SetFlagByName(name, value)) {
+      REXLOG_ERROR("Android graphics default failed: {} = {}", name, value);
+    } else {
+      REXLOG_INFO("Android graphics default: {} = {}", name,
+                  rex::cvar::GetFlagByName(name));
+    }
+  }
+  return;
+#endif
   const std::string preset = REXCVAR_GET(mcla_preset);
   if (preset != "low" && preset != "mobile_low" && preset != "lowest") {
     return;
