@@ -10,6 +10,7 @@
 #include "d3d9_bcn_decode.hpp"
 #include "d3d9_buffer_cache.hpp"
 #include "d3d9_cmd_queue.hpp"
+#include "d3d9_constant_table.hpp"
 #include "d3d9_descriptors.hpp"
 #include "d3d9_device_state_decoder.hpp"
 #include "d3d9_draw_batcher.hpp"
@@ -36,6 +37,8 @@
 #include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_executor.hpp"
 #include "d3d9_vk_resources.hpp"
+#include "d3d9_spirv_codec.hpp"
+#include "d3d9_vk_shader_pipeline.hpp"
 #include "d3d9_xenos_spirv.hpp"
 
 using namespace mcla::d3d9_vk;
@@ -355,8 +358,8 @@ int main() {
                 (static_cast<uint32_t>(XenosAluScalarOp::kRetainPrev) << 26);
   xenos_ps[4] = 0u;  // identity swizzle, no neg
   xenos_ps[5] = (static_cast<uint32_t>(XenosAluVectorOp::kAdd) << 24) | (1u << 31);  // src0=temp r0, src1=const c0
-  // FETCH at dword offset 6: texture fetch tf0 (opcode=1, tf_idx=0)
-  xenos_ps[6] = 1u | (0u << 12);
+  // FETCH at dword offset 6: texture fetch tf0 (opcode=1, constIndex=0 at bits [24:20])
+  xenos_ps[6] = 1u | (0u << 20);
 
   XenosTranslateResult ps_tr{};
   assert(TranslateXenosToSpirv(xenos_ps.data(), xenos_ps.size(), ShaderStage::kPixel, ps_tr));
@@ -401,7 +404,7 @@ int main() {
   put_alu(2, 3, false, 0xFu, XenosAluVectorOp::kDst, XenosAluScalarOp::kRetainPrev, 0);
   put_alu(3, 0, true, 0xFu, XenosAluVectorOp::kCndGt, XenosAluScalarOp::kRetainPrev, 0);
   put_alu(4, 0, false, 0xFu, XenosAluVectorOp::kKillGt, XenosAluScalarOp::kKillsGe, 0x1u);
-  xenos_ps_complex[6 * 3] = 1u | (2u << 12);  // tfetch tf2
+  xenos_ps_complex[6 * 3] = 1u | (2u << 20);  // tfetch tf2 (constIndex at [24:20])
   XenosTranslateResult ps_cx{};
   assert(TranslateXenosToSpirv(xenos_ps_complex.data(), xenos_ps_complex.size(),
                                ShaderStage::kPixel, ps_cx));
@@ -687,7 +690,7 @@ int main() {
   // 7 texture fetches at slots 3..9
   uber.resize(10 * 3, 0);
   for (int i = 0; i < 7; ++i) {
-    uber[(3 + i) * 3] = 1u | (slots_1b83[i] << 12);
+    uber[(3 + i) * 3] = 1u | (slots_1b83[i] << 20);  // constIndex at [24:20]
   }
   XenosTranslateResult uber_tr{};
   assert(TranslateXenosToSpirv(uber.data(), uber.size(), ShaderStage::kPixel, uber_tr));
@@ -788,12 +791,344 @@ int main() {
   assert(log_rep.findings.size() >= 5);
   assert(FormatAnomalyFinding(log_rep.findings[0]).find("[DIAG_WATCHDOG]") == 0);
 
-  std::cout << "d3d9_vk_test PASSED: all 34 suites green!"
+  // 35. Verify XenosRecomp TextureFetch/VertexFetch bitfields + ConstantTable reflection parser.
+  const DecodedTexFetch tf_chk = DecodeXenosTexFetch(
+      1u | (3u << 5) | (5u << 12) | (12u << 20), 0x688u,
+      (3u << 14) | (static_cast<uint32_t>(30) << 16) | (1u << 21));  // dim=Cube, offX=-2, offY=+1
+  assert(tf_chk.opcode == 1 && tf_chk.src_reg == 3 && tf_chk.dst_reg == 5);
+  assert(tf_chk.const_index == 12 && tf_chk.dimension == 3);
+  assert(tf_chk.offset_x == -2 && tf_chk.offset_y == 1);
+
+  const DecodedVtxFetch vf_chk =
+      DecodeXenosVtxFetch(0u | (1u << 5) | (7u << 12) | (2u << 20), (1u << 30), 32u | (16u << 8));
+  assert(vf_chk.dst_reg == 7 && vf_chk.const_index == 2 && vf_chk.is_mini_fetch);
+  assert(vf_chk.stride == 32 && vf_chk.offset == 16);
+
+  // Build synthetic big-endian D3DXSHADER_CONSTANTTABLE with 1 Float4 + 1 Sampler.
+  std::vector<uint8_t> ct_buf(128, 0);
+  write_be32(ct_buf, 0x00, 120u);  // container size
+  const uint32_t ctb = 4u;
+  write_be32(ct_buf, ctb + 0x00, 28u);        // ConstantTable header size
+  write_be32(ct_buf, ctb + 0x04, 72u);        // creator string offset
+  write_be32(ct_buf, ctb + 0x08, 0xFFFE0300u);  // vs_3_0
+  write_be32(ct_buf, ctb + 0x0C, 2u);         // 2 constants
+  write_be32(ct_buf, ctb + 0x10, 28u);        // constantInfo array offset
+  // Entry 0: Float4 "g_MVP" at c0 count=4
+  write_be32(ct_buf, ctb + 28 + 0, 80u);
+  write_be16(ct_buf, ctb + 28 + 4, 2u);
+  write_be16(ct_buf, ctb + 28 + 6, 0u);
+  write_be16(ct_buf, ctb + 28 + 8, 4u);
+  // Entry 1: Sampler "sDiffuse" at s2 count=1
+  write_be32(ct_buf, ctb + 48 + 0, 88u);
+  write_be16(ct_buf, ctb + 48 + 4, 3u);
+  write_be16(ct_buf, ctb + 48 + 6, 2u);
+  write_be16(ct_buf, ctb + 48 + 8, 1u);
+  std::memcpy(ct_buf.data() + ctb + 72, "XDK", 4);
+  std::memcpy(ct_buf.data() + ctb + 80, "g_MVP", 6);
+  std::memcpy(ct_buf.data() + ctb + 88, "sDiffuse", 9);
+  const ParsedConstantTable pct = ParseConstantTableBe(ct_buf.data(), ct_buf.size());
+  assert(pct.valid && pct.constants.size() == 2 && pct.creator == "XDK");
+  assert(pct.FindFloat4(2) && pct.FindFloat4(2)->name == "g_MVP");
+  assert(pct.FindSampler(2) && pct.FindSampler(2)->name == "sDiffuse");
+
+  // Validate -fvk-invert-y emitted VS with spirv-val.
+  XenosTranslateOptions invy_opts = vs_opts;
+  invy_opts.emit_invert_clip_y = true;
+  XenosTranslateResult xr_vs_invy{};
+  assert(TranslateXenosToSpirvEx(xenos_vs.data(), xenos_vs.size(), ShaderStage::kVertex,
+                                 invy_opts, xr_vs_invy));
+  {
+    std::ofstream f("/tmp/mcla_test_xr_vs_invy.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(xr_vs_invy.spirv.data()),
+            static_cast<std::streamsize>(xr_vs_invy.spirv.size() * 4));
+  }
+
+  // 36. Verify XenosRecomp p0/ps/a0, Mulsc0..Subsc1, dynamic const bounds, and NaN/Inf clamps.
+  assert(static_cast<uint32_t>(XenosAluScalarOp::kMulsc0) == 42u);
+  assert(static_cast<uint32_t>(XenosAluScalarOp::kSubsc1) == 47u);
+  assert(static_cast<uint32_t>(XenosAluScalarOp::kRetainPrev) == 50u);
+
+  // Build 4-instruction ALU block exercising SetpGt, predicated AddsPrev+MaxA, Mulsc0, Rcp clamp:
+  // CF pair at dwords[0..2]: ExecEnd at address=2, count=4, sequence=0 (all ALU).
+  auto make_cf = [](uint32_t addr, uint32_t cnt, uint32_t seq, XenosCfOpcode op) -> uint64_t {
+    uint64_t v = uint64_t(addr & 0xFFFu) | (uint64_t(cnt & 0x7u) << 12) |
+                 (uint64_t(seq & 0xFFFu) << 16) |
+                 (uint64_t(static_cast<uint32_t>(op) & 0xFu) << 44);
+    return v;
+  };
+  auto pack_cfs = [](uint64_t c0, uint64_t c1, std::vector<uint32_t>& dst) {
+    dst.push_back(static_cast<uint32_t>(c0 & 0xFFFFFFFFull));
+    dst.push_back(static_cast<uint32_t>(((c0 >> 32) & 0xFFFFull) | ((c1 & 0xFFFFull) << 16)));
+    dst.push_back(static_cast<uint32_t>((c1 >> 16) & 0xFFFFFFFFull));
+  };
+  auto push_alu = [](std::vector<uint32_t>& dst, uint32_t vdst, uint32_t sdst, bool is_exp,
+                     uint32_t vmask, uint32_t smask, XenosAluVectorOp vop, XenosAluScalarOp sop,
+                     uint32_t w1_flags, uint32_t r1, uint32_t r2, uint32_t r3, bool t1, bool t2,
+                     bool t3) {
+    const uint32_t w0 = (vdst & 0x3Fu) | ((sdst & 0x3Fu) << 8) | ((is_exp ? 1u : 0u) << 15) |
+                        ((vmask & 0xFu) << 16) | ((smask & 0xFu) << 20) |
+                        ((static_cast<uint32_t>(sop) & 0x3Fu) << 26);
+    const uint32_t w1 = w1_flags;  // swizzles=0, caller supplies pred / rel bits
+    const uint32_t w2 = (r3 & 0xFFu) | ((r2 & 0xFFu) << 8) | ((r1 & 0xFFu) << 16) |
+                        ((static_cast<uint32_t>(vop) & 0x1Fu) << 24) | ((t3 ? 1u : 0u) << 29) |
+                        ((t2 ? 1u : 0u) << 30) | ((t1 ? 1u : 0u) << 31);
+    dst.push_back(w0);
+    dst.push_back(w1);
+    dst.push_back(w2);
+  };
+
+  std::vector<uint32_t> pred_ps_ucode;
+  pack_cfs(make_cf(2, 4, 0, XenosCfOpcode::kExecEnd), 0ull, pred_ps_ucode);
+  pred_ps_ucode.resize(6, 0u);  // pad to instruction slot 2 (dword 6)
+  // Slot 2: MaxA (set a0) + SetpGt (set p0 when r0.x > 0)
+  push_alu(pred_ps_ucode, 1, 1, false, 0xF, 0x1, XenosAluVectorOp::kMaxA,
+           XenosAluScalarOp::kSetpGt, 0u, 0, 0, 0, true, true, true);
+  // Slot 3: Predicated if (p0) Mul (dyn rel c[1+a0]) + Mulsc0
+  push_alu(pred_ps_ucode, 2, 2, false, 0xF, 0x1, XenosAluVectorOp::kMul,
+           XenosAluScalarOp::kMulsc0, (1u << 28) | (1u << 27) | (1u << 29) | (1u << 30),
+           1, 1, 2, true, false, true);
+  // Slot 4: Unpredicated AddsPrev + Rcp (clamped finite)
+  push_alu(pred_ps_ucode, 3, 3, false, 0xF, 0x1, XenosAluVectorOp::kAdd,
+           XenosAluScalarOp::kAddsPrev, 0u, 2, 1, 3, true, true, true);
+  // Slot 5: Rcp + export PSColor0 & PSColor1
+  push_alu(pred_ps_ucode, 0, 0, true, 0xF, 0x1, XenosAluVectorOp::kMad, XenosAluScalarOp::kRcp,
+           0u, 3, 0, 2, true, true, true);
+
+  const DecodedAluInst dec_mulsc = DecodeXenosAlu(pred_ps_ucode[9], pred_ps_ucode[10], pred_ps_ucode[11]);
+  assert(dec_mulsc.is_predicated && dec_mulsc.pred_condition);
+  assert(dec_mulsc.const_addr_reg_relative && dec_mulsc.const_1_relative);
+  assert(dec_mulsc.scalar_op == XenosAluScalarOp::kMulsc0);
+  assert(dec_mulsc.ScalarConstReg1() == 2u);  // (42&1=0) | (t3=1<<1=2)
+
+  XenosTranslateResult pred_tr{};
+  assert(TranslateXenosToSpirvEx(pred_ps_ucode.data(), pred_ps_ucode.size(), ShaderStage::kPixel,
+                                 {}, pred_tr));
+  assert(!pred_tr.used_fallback);
+  assert(pred_tr.used_constant_count == 224u);
+  assert(pred_tr.predicated_alu_count == 1u);
+  assert(ValidateSpirvBinary(pred_tr.spirv.data(), pred_tr.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_pred_ps.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(pred_tr.spirv.data()),
+            static_cast<std::streamsize>(pred_tr.spirv.size() * 4));
+  }
+
+  // 37. Verify PS 224-const OOB protection, GetTextureWeights (op 19), AlphaToCoverage, Multi-MRT+Depth.
+  std::vector<uint32_t> mrt_ucode;
+  // ExecEnd at slot 2, count=3: [0]=ALU OOB c230 read, [1]=GetTextureWeights(s1), [2]=TextureFetch(s1)
+  pack_cfs(make_cf(2, 3, 0x14u /* bit1=fetch? slot1=(1<<2), slot2=(1<<4) -> 0x14 */,
+                   XenosCfOpcode::kExecEnd),
+           0ull, mrt_ucode);
+  mrt_ucode.resize(6, 0u);
+  // Slot 2 (ALU): read static OOB constant c230 safely -> export MRT0
+  push_alu(mrt_ucode, 0, 61, true, 0xF, 0x1, XenosAluVectorOp::kAdd, XenosAluScalarOp::kMulsPrev2,
+           0u, 230, 0, 0, false, true, true);
+  // Slot 3 (Fetch op=19 GetTextureWeights on s1 -> r2)
+  mrt_ucode.push_back(static_cast<uint32_t>(XenosFetchOpcode::kGetTextureWeights) | (0u << 5) |
+                      (2u << 12) | (1u << 20));
+  mrt_ucode.push_back(0x688u);
+  mrt_ucode.push_back(1u << 14);
+  // Slot 4 (Fetch op=1 TextureFetch on s1 with swizzle 0..3/Keep/0/1 -> r1)
+  mrt_ucode.push_back(static_cast<uint32_t>(XenosFetchOpcode::kTextureFetch) | (0u << 5) |
+                      (1u << 12) | (1u << 20));
+  mrt_ucode.push_back(0u | (1u << 3) | (4u << 6) | (5u << 9));  // .rg01
+  mrt_ucode.push_back(1u << 14);
+
+  ParsedShaderContainer mrt_ct{};
+  mrt_ct.valid = true;
+  mrt_ct.stage = ShaderStage::kPixel;
+  mrt_ct.ps_output_mask = kPsOutColor0 | kPsOutColor1 | kPsOutColor2 | kPsOutDepth;
+  mrt_ct.interpolators = {{5, 0, 0}, {10, 0, 1}};
+  XenosTranslateOptions mrt_opts{};
+  mrt_opts.emit_alpha_test_spec = true;
+  mrt_opts.emit_alpha_to_coverage_spec = true;
+  mrt_opts.container = &mrt_ct;
+
+  XenosTranslateResult mrt_tr{};
+  assert(TranslateXenosToSpirvEx(mrt_ucode.data(), mrt_ucode.size(), ShaderStage::kPixel, mrt_opts,
+                                 mrt_tr));
+  assert(mrt_tr.get_weights_count == 1u);
+  assert(mrt_tr.ps_output_mask == (kPsOutColor0 | kPsOutColor1 | kPsOutColor2 | kPsOutDepth));
+  assert((mrt_tr.spec_constants_mask & xenos_spec::kAlphaToCoverage) != 0u);
+  assert((mrt_tr.spec_constants_mask & xenos_spec::kAlphaTest) != 0u);
+  assert((mrt_tr.spec_constants_mask & xenos_spec::kBicubicFilter) != 0u);
+  assert(ValidateSpirvBinary(mrt_tr.spirv.data(), mrt_tr.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_mrt_a2c.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(mrt_tr.spirv.data()),
+            static_cast<std::streamsize>(mrt_tr.spirv.size() * 4));
+  }
+
+  // 38 & 39. Verify DefinitionTableBe + ShaderContainer -> SPIR-V -> C++ Vulkan bundle export & Runtime.
+  // Construct a valid big-endian Xbox 360 VS ShaderContainer with ConstantTable + DefinitionTable + microcode.
+  const uint32_t virt_size = 256u;
+  const uint32_t phys_size = 64u;
+  std::vector<uint8_t> vs_cont(virt_size + phys_size, 0u);
+  write_be32(vs_cont, 0x00, 0x102A1101u);  // magic + VS flag (0x01)
+  write_be32(vs_cont, 0x04, virt_size);
+  write_be32(vs_cont, 0x08, phys_size);
+  write_be32(vs_cont, 0x10, 0x24u);  // constantTableOffset = 0x24
+  write_be32(vs_cont, 0x14, 0x9Cu);  // definitionTableOffset = 0x9C
+  write_be32(vs_cont, 0x18, 0xD0u);  // shaderOffset = 0xD0
+  write_be32(vs_cont, 0x1C, 0u);
+  write_be32(vs_cont, 0x20, 0u);
+  // Copy valid ConstantTable container (with "g_MVP") at 0x24 (120 bytes fits 0x24..0x9C).
+  std::memcpy(vs_cont.data() + 0x24u, ct_buf.data(), 120u);
+  // DefinitionTable at 0x9C (size 52 bytes -> 0x9C..0xD0):
+  write_be32(vs_cont, 0x9C + 0x10, 52u);
+  write_be16(vs_cont, 0x9C + 0x14, 4u);   // Float4Definition reg c4
+  write_be16(vs_cont, 0x9C + 0x16, 1u);   // count = 1
+  write_be32(vs_cont, 0x9C + 0x18, 36u);  // physicalOffset = 36 (values stored at virt_size + 36)
+  write_be32(vs_cont, 0x9C + 0x1C, 0u);   // float4 terminator
+  write_be16(vs_cont, 0x9C + 0x20, 0u);   // Int4Definition reg i0
+  write_be16(vs_cont, 0x9C + 0x22, 1u);   // count = 1
+  write_be32(vs_cont, 0x9C + 0x24, 8u);   // i0.x = 8
+  write_be32(vs_cont, 0x9C + 0x28, 1u);
+  write_be32(vs_cont, 0x9C + 0x2C, 2u);
+  write_be32(vs_cont, 0x9C + 0x30, 3u);
+  // Float4 default value for c4 at physical offset 36: (0.25, 0.5, 0.75, 1.0)
+  write_be_f32(vs_cont, virt_size + 36u + 0u, 0.25f);
+  write_be_f32(vs_cont, virt_size + 36u + 4u, 0.50f);
+  write_be_f32(vs_cont, virt_size + 36u + 8u, 0.75f);
+  write_be_f32(vs_cont, virt_size + 36u + 12u, 1.00f);
+  // Shader header at 0xD0: mc_phys_off=0, mc_size=36 (9 dwords = CF + ALU), 1 interp.
+  write_be32(vs_cont, 0xD0 + 0x00, 0u);
+  write_be32(vs_cont, 0xD0 + 0x04, 36u);
+  write_be32(vs_cont, 0xD0 + 0x14, 1u << 5);  // 1 interpolator
+  write_be32(vs_cont, 0xD0 + 0x24, (5u << 4) | (0u << 8));  // TEXCOORD0 in reg 0
+  // Put xenos_vs[0..8] in big-endian at physical offset 0..36.
+  for (size_t i = 0; i < 9u && i < xenos_vs.size(); ++i) {
+    write_be32(vs_cont, virt_size + static_cast<uint32_t>(i * 4u), xenos_vs[i]);
+  }
+
+  CompiledXenosShader compiled_vs{};
+  XenosTranslateOptions cont_opts{};
+  cont_opts.emit_invert_clip_y = true;
+  cont_opts.emit_half_pixel_offset = true;
+  assert(CompileShaderContainerToSpirv(vs_cont.data(), vs_cont.size(), cont_opts, compiled_vs));
+  assert(compiled_vs.valid && compiled_vs.stage == ShaderStage::kVertex);
+  assert(compiled_vs.constant_table.valid && compiled_vs.constant_table.constants.size() == 2);
+  assert(compiled_vs.definition_table.valid &&
+         compiled_vs.definition_table.float4_defs.size() == 1 &&
+         compiled_vs.definition_table.int4_defs.size() == 1);
+  assert(compiled_vs.definition_table.float4_defs[0].reg_index == 4);
+  assert(std::fabs(compiled_vs.definition_table.float4_defs[0].values[0][1] - 0.50f) < 1e-5f);
+  assert(compiled_vs.definition_table.int4_defs[0].values[0][0] == 8);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_vdecl_vs.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(compiled_vs.spirv_result.spirv.data()),
+            static_cast<std::streamsize>(compiled_vs.spirv_result.spirv.size() * 4));
+  }
+
+  D3D9State state_from_def{};
+  ApplyShaderDefaultsToState(compiled_vs, state_from_def);
+  assert(std::fabs(state_from_def.vs_constants[4][0] - 0.25f) < 1e-5f);
+  assert(std::fabs(state_from_def.vs_constants[4][3] - 1.00f) < 1e-5f);
+
+  const std::string cpp_bundle = ExportSpirvCppBundle({compiled_vs});
+  assert(cpp_bundle.find("kShaderWords_") != std::string::npos);
+  assert(cpp_bundle.find("kShaderBundle[]") != std::string::npos);
+  assert(cpp_bundle.find("name=g_MVP") != std::string::npos);
+  assert(cpp_bundle.find("256u") != std::string::npos);
+
+  D3D9VulkanRuntime& rt_cont = GetRuntime();
+  CompiledXenosShader rt_comp{};
+  assert(rt_cont.RegisterShaderContainer(vs_cont.data(), vs_cont.size(), cont_opts, &rt_comp));
+  assert(rt_cont.GetStats().shader_disk_entries >= 1u);
+
+  // 40. Verify forward CondJmp (ifEndLabels nested OpSelectionMerge flattening).
+  std::vector<uint32_t> if_cf_ucode;
+  auto make_cond_jmp_cf = [](uint32_t target_pc, bool uncond, bool pred, bool cond, bool dir) -> uint64_t {
+    uint64_t w0 = uint64_t(target_pc & 0x1FFFu) | (uint64_t(uncond ? 1u : 0u) << 13) |
+                  (uint64_t(pred ? 1u : 0u) << 14);
+    uint64_t w1 = (uint64_t(dir ? 1u : 0u) << 1) | (uint64_t(cond ? 1u : 0u) << 10) |
+                  (uint64_t(static_cast<uint32_t>(XenosCfOpcode::kCondJmp)) << 12);
+    return w0 | (w1 << 32);
+  };
+  pack_cfs(make_cf(3, 1, 0, XenosCfOpcode::kExec),
+           make_cond_jmp_cf(3u, false, true, true, false), if_cf_ucode);
+  pack_cfs(make_cf(4, 1, 0, XenosCfOpcode::kExec),
+           make_cf(5, 1, 0, XenosCfOpcode::kExecEnd), if_cf_ucode);
+  if_cf_ucode.resize(9, 0u);  // pad to instruction slot 3 (dword 9)
+  push_alu(if_cf_ucode, 0, 0, false, 0xF, 0x1, XenosAluVectorOp::kMax, XenosAluScalarOp::kSetpGt,
+           0u, 0, 0, 0, true, true, true);
+  push_alu(if_cf_ucode, 0, 0, false, 0xF, 0x0, XenosAluVectorOp::kAdd, XenosAluScalarOp::kRetainPrev,
+           0u, 0, 1, 0, true, false, true);
+  push_alu(if_cf_ucode, 0, 0, true, 0xF, 0x0, XenosAluVectorOp::kAdd, XenosAluScalarOp::kRetainPrev,
+           0u, 0, 0, 0, true, true, true);
+
+  XenosTranslateResult if_tr{};
+  assert(TranslateXenosToSpirvEx(if_cf_ucode.data(), if_cf_ucode.size(), ShaderStage::kPixel, {},
+                                 if_tr));
+  assert(if_tr.simple_control_flow && !if_tr.used_general_cf_loop);
+  assert(if_tr.cond_jmp_count == 1u);
+  assert(ValidateSpirvBinary(if_tr.spirv.data(), if_tr.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_if_cf.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(if_tr.spirv.data()),
+            static_cast<std::streamsize>(if_tr.spirv.size() * 4));
+  }
+
+  // 41. Verify general CF dispatcher (while / switch(pc)) with LoopStart + LoopEnd.
+  std::vector<uint32_t> sw_cf_ucode;
+  auto make_loop_cf = [](uint32_t addr, uint32_t loop_id, XenosCfOpcode op) -> uint64_t {
+    uint64_t w0 = uint64_t(addr & 0x1FFFu) | (uint64_t(loop_id & 0x1Fu) << 16);
+    uint64_t w1 = uint64_t(static_cast<uint32_t>(op) & 0xFu) << 12;
+    return w0 | (w1 << 32);
+  };
+  pack_cfs(make_loop_cf(0u, 0u, XenosCfOpcode::kLoopStart),
+           make_cf(3, 1, 0, XenosCfOpcode::kExec), sw_cf_ucode);
+  pack_cfs(make_loop_cf(1u, 0u, XenosCfOpcode::kLoopEnd),
+           make_cf(4, 1, 0, XenosCfOpcode::kExecEnd), sw_cf_ucode);
+  sw_cf_ucode.resize(9, 0u);  // pad to slot 3 (dword 9)
+  push_alu(sw_cf_ucode, 0, 0, false, 0xF, 0x0, XenosAluVectorOp::kAdd, XenosAluScalarOp::kRetainPrev,
+           0u, 0, 1, 0, true, false, true);
+  push_alu(sw_cf_ucode, 0, 0, true, 0xF, 0x0, XenosAluVectorOp::kMul, XenosAluScalarOp::kRetainPrev,
+           0u, 0, 0, 0, true, true, true);
+
+  XenosTranslateResult sw_tr{};
+  assert(TranslateXenosToSpirvEx(sw_cf_ucode.data(), sw_cf_ucode.size(), ShaderStage::kPixel, {},
+                                 sw_tr));
+  assert(!sw_tr.simple_control_flow && sw_tr.used_general_cf_loop);
+  assert(ValidateSpirvBinary(sw_tr.spirv.data(), sw_tr.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_switch_cf.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(sw_tr.spirv.data()),
+            static_cast<std::streamsize>(sw_tr.spirv.size() * 4));
+  }
+
+  // 42. Verify MSPV SPIR-V compression codec, ExportCompressedSpirvCppBundle, and registration.
+  std::vector<uint8_t> comp_spv;
+  SpirvCodecStats codec_stats{};
+  assert(CompressSpirvWords(mrt_tr.spirv.data(), mrt_tr.spirv.size(), comp_spv, &codec_stats));
+  assert(codec_stats.valid && codec_stats.compressed_bytes < codec_stats.raw_bytes);
+  std::vector<uint32_t> decomp_spv;
+  assert(DecompressSpirvWords(comp_spv.data(), comp_spv.size(), decomp_spv));
+  assert(decomp_spv == mrt_tr.spirv);
+
+  const std::string comp_cpp = ExportCompressedSpirvCppBundle({compiled_vs});
+  assert(comp_cpp.find("kShaderMspv_") != std::string::npos);
+  assert(comp_cpp.find("kCompressedBundle[]") != std::string::npos);
+
+  std::vector<uint8_t> vs_comp_spv;
+  assert(CompressSpirvWords(compiled_vs.spirv_result.spirv.data(),
+                            compiled_vs.spirv_result.spirv.size(), vs_comp_spv));
+  CompressedShaderBundleEntry reg_entry{};
+  reg_entry.hash64 = compiled_vs.hash64;
+  reg_entry.stage = static_cast<uint8_t>(compiled_vs.stage);
+  reg_entry.mspv_bytes = vs_comp_spv.data();
+  reg_entry.mspv_size = vs_comp_spv.size();
+  ShaderDiskCache reg_cache;
+  assert(RegisterCompressedShaderBundle(&reg_entry, 1u, reg_cache) == 1u);
+  const auto* cached_vs = reg_cache.Find(ShaderKey{compiled_vs.hash64, ShaderStage::kVertex});
+  assert(cached_vs && *cached_vs == compiled_vs.spirv_result.spirv);
+
+  std::cout << "d3d9_vk_test PASSED: all 42 suites green!"
             << " ui_batch=1000->" << ui_plan.batch_stats.output_draws
-            << " uber_0x1b83=" << uber_tr.spirv.size() << "w"
-            << " xr_vs=" << xr_vs.spirv.size() << "w"
-            << " xr_ps=" << xr_ps.spirv.size() << "w"
-            << " sc_hits=" << hits.size()
-            << " diag_findings=" << log_rep.findings.size() << "\n";
+            << " pred_ps=" << pred_tr.spirv.size() << "w"
+            << " if_cf=" << if_tr.spirv.size() << "w"
+            << " sw_cf=" << sw_tr.spirv.size() << "w"
+            << " mspv=" << codec_stats.raw_bytes << "->" << codec_stats.compressed_bytes << "B"
+            << " bundle_chars=" << cpp_bundle.size() << "\n";
   return 0;
 }

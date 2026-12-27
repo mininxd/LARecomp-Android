@@ -22,6 +22,7 @@
 #include "d3d9_vk_backend.hpp"
 #include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_resources.hpp"
+#include "d3d9_vk_shader_pipeline.hpp"
 #include "d3d9_xenos_spirv.hpp"
 
 namespace mcla::d3d9_vk {
@@ -79,6 +80,11 @@ class D3D9VulkanRuntime {
   bool RegisterXenosShader(uint64_t hash, ShaderStage stage,
                            const uint32_t* ucode_dwords, size_t dword_count,
                            XenosTranslateResult* out_info = nullptr);
+
+  // Compiles an entire big-endian Xbox 360 ShaderContainer (0x102A1100) into SPIR-V + VkShaderModule.
+  bool RegisterShaderContainer(const uint8_t* container_be, size_t container_size,
+                               const XenosTranslateOptions& opts = {},
+                               CompiledXenosShader* out_compiled = nullptr);
 
   // Verified default.xex hook entry points.
   void OnGrcSetVertexDecl(const GuestMemoryView& mem, uint32_t grc_decl_va);

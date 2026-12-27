@@ -78,7 +78,10 @@ set(MCLA_D3D9_VK_SOURCES
     src/d3d9_vk/d3d9_descriptors.cpp
     src/d3d9_vk/d3d9_shader_cache.cpp
     src/d3d9_vk/d3d9_shader_container.cpp
+    src/d3d9_vk/d3d9_constant_table.cpp
     src/d3d9_vk/d3d9_xenos_spirv.cpp
+    src/d3d9_vk/d3d9_spirv_codec.cpp
+    src/d3d9_vk/d3d9_vk_shader_pipeline.cpp
     src/d3d9_vk/d3d9_frame_graph.cpp
     src/d3d9_vk/d3d9_intercept_table.cpp
     src/d3d9_vk/d3d9_hooks.cpp

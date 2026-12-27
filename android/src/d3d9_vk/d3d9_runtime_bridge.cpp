@@ -124,6 +124,31 @@ bool D3D9VulkanRuntime::RegisterXenosShader(uint64_t hash, ShaderStage stage,
   return true;
 }
 
+bool D3D9VulkanRuntime::RegisterShaderContainer(const uint8_t* container_be, size_t container_size,
+                                                const XenosTranslateOptions& opts,
+                                                CompiledXenosShader* out_compiled) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  CompiledXenosShader comp{};
+  if (!CompileShaderContainerToSpirv(container_be, container_size, opts, comp)) {
+    return false;
+  }
+  ApplyShaderDefaultsToState(comp, queue_.state());
+  const ShaderKey key{comp.hash64, comp.stage};
+  if (!disk_cache_.Insert(key, comp.spirv_result.spirv)) {
+    return false;
+  }
+#ifdef D3D9_VK_HAS_VULKAN
+  if (shader_cache_) {
+    shader_cache_->CreateFromSpirv(key, comp.spirv_result.spirv.data(),
+                                 comp.spirv_result.spirv.size());
+  }
+#endif
+  if (out_compiled) {
+    *out_compiled = std::move(comp);
+  }
+  return true;
+}
+
 void D3D9VulkanRuntime::OnGrcSetVertexDecl(const GuestMemoryView& mem, uint32_t grc_decl_va) {
   std::lock_guard<std::mutex> lock(mutex_);
   if (mode_ == BridgeMode::kDisabled) return;

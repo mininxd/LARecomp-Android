@@ -348,15 +348,29 @@ VkPipeline VkPipelinePool::GetOrCreate(const PipelineKey& key,
   }
   const D3D9State& s = *params.state;
 
+  VkSpecializationMapEntry spec_entry{0, 0, sizeof(uint32_t)};
+  VkSpecializationInfo vs_spec{};
+  VkSpecializationInfo ps_spec{};
+  vs_spec.mapEntryCount = 1;
+  vs_spec.pMapEntries = &spec_entry;
+  vs_spec.dataSize = sizeof(uint32_t);
+  vs_spec.pData = &params.vs_spec_flags;
+  ps_spec.mapEntryCount = 1;
+  ps_spec.pMapEntries = &spec_entry;
+  ps_spec.dataSize = sizeof(uint32_t);
+  ps_spec.pData = &params.ps_spec_flags;
+
   VkPipelineShaderStageCreateInfo stages[2]{};
   stages[0].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[0].stage = VK_SHADER_STAGE_VERTEX_BIT;
   stages[0].module = params.vs_module;
   stages[0].pName = params.vs_entry;
+  stages[0].pSpecializationInfo = params.has_spec_flags ? &vs_spec : nullptr;
   stages[1].sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO;
   stages[1].stage = VK_SHADER_STAGE_FRAGMENT_BIT;
   stages[1].module = params.ps_module;
   stages[1].pName = params.ps_entry;
+  stages[1].pSpecializationInfo = params.has_spec_flags ? &ps_spec : nullptr;
 
   std::vector<VkVertexInputBindingDescription> vbindings;
   std::vector<VkVertexInputAttributeDescription> vattrs;

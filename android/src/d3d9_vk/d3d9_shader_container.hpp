@@ -29,6 +29,26 @@ struct ParsedInterpolator {
   uint8_t reg = 0;
 };
 
+struct Float4Definition {
+  uint16_t reg_index = 0;
+  uint16_t count = 0;
+  uint32_t physical_offset = 0;
+  std::vector<std::array<float, 4>> values;
+};
+
+struct Int4Definition {
+  uint16_t reg_index = 0;
+  uint16_t count = 0;
+  std::vector<std::array<int32_t, 4>> values;
+};
+
+struct ParsedDefinitionTable {
+  bool valid = false;
+  uint32_t size = 0;
+  std::vector<Float4Definition> float4_defs;
+  std::vector<Int4Definition> int4_defs;
+};
+
 struct ParsedShaderContainer {
   bool valid = false;
   ShaderStage stage = ShaderStage::kVertex;
@@ -50,6 +70,10 @@ struct ParsedShaderContainer {
 
 // Parses a big-endian Xbox 360 ShaderContainer starting at data[0..size).
 ParsedShaderContainer ParseShaderContainerBe(const uint8_t* data, size_t size);
+
+// Parses embedded Float4Definition / Int4Definition defaults from container[definition_table_offset..].
+ParsedDefinitionTable ParseDefinitionTableBe(const uint8_t* container_data, size_t container_size,
+                                             const ParsedShaderContainer& parsed);
 
 // Scans an arbitrary byte buffer for all valid 0x102A1100 ShaderContainers.
 std::vector<size_t> ScanBufferForShaderContainers(const uint8_t* data, size_t size);

@@ -113,9 +113,27 @@ enum class XenosAluScalarOp : uint32_t {
   kKillsNe = 38,
   kKillsOne = 39,
   kSqrt = 40,
-  kRetainPrev = 42,
-  kSin = 44,
-  kCos = 45,
+  kMulsc0 = 42,
+  kMulsc1 = 43,
+  kAddsc0 = 44,
+  kAddsc1 = 45,
+  kSubsc0 = 46,
+  kSubsc1 = 47,
+  kSin = 48,
+  kCos = 49,
+  kRetainPrev = 50,
+};
+
+enum class XenosFetchOpcode : uint8_t {
+  kVertexFetch = 0,
+  kTextureFetch = 1,
+  kGetTextureBorderColorFrac = 16,
+  kGetTextureComputedLod = 17,
+  kGetTextureGradients = 18,
+  kGetTextureWeights = 19,
+  kSetTextureLod = 24,
+  kSetTextureGradientsHorz = 25,
+  kSetTextureGradientsVert = 26,
 };
 
 struct DecodedCfInst {
@@ -123,6 +141,12 @@ struct DecodedCfInst {
   uint32_t address = 0;
   uint32_t count = 0;
   uint32_t sequence = 0;
+  uint32_t bool_address = 0;
+  uint32_t loop_id = 0;
+  bool is_unconditional = false;
+  bool is_predicated = false;
+  bool condition = false;
+  bool direction = false;
   bool end_of_shader = false;
   bool is_exec() const {
     return opcode == XenosCfOpcode::kExec || opcode == XenosCfOpcode::kExecEnd ||
@@ -147,24 +171,48 @@ struct DecodedAluInst {
   uint8_t scalar_dest = 0;
   uint8_t vector_write_mask = 0;
   uint8_t scalar_write_mask = 0;
+  bool vector_dest_relative = false;
+  bool scalar_dest_relative = false;
   bool is_export = false;
   bool vector_clamp = false;
   bool scalar_clamp = false;
+  bool is_predicated = false;
+  bool pred_condition = false;
+  bool const_0_relative = false;
+  bool const_1_relative = false;
+  bool const_addr_reg_relative = false;
+  uint8_t src1_select = 0;
+  uint8_t src2_select = 0;
+  uint8_t src3_select = 0;
   XenosAluVectorOp vector_op = XenosAluVectorOp::kMax;
   XenosAluScalarOp scalar_op = XenosAluScalarOp::kRetainPrev;
   DecodedAluSrc src[3]{};
+
+  // XenosRecomp SCALAR_CONSTANT_1 formula:
+  // (scalarOpcode & 1) | (src3Select << 1) | (src3Swizzle & 0x3C)
+  uint8_t ScalarConstReg1() const {
+    return static_cast<uint8_t>((static_cast<uint32_t>(scalar_op) & 1u) |
+                                ((static_cast<uint32_t>(src3_select) & 1u) << 1u) |
+                                (static_cast<uint32_t>(src[2].swizzle) & 0x3Cu));
+  }
 };
 
 struct XenosTranslateResult {
   bool used_fallback = false;
   bool simple_control_flow = true;
+  bool used_general_cf_loop = false;
   uint32_t spec_constants_mask = 0;
   uint32_t cf_count = 0;
   uint32_t alu_count = 0;
   uint32_t fetch_count = 0;
   uint32_t texture_slot_mask = 0;
   uint32_t interpolator_mask = 0;
+  uint32_t ps_output_mask = 1u;
   uint32_t vertex_input_count = 1;
+  uint32_t used_constant_count = 256u;
+  uint32_t get_weights_count = 0;
+  uint32_t cond_jmp_count = 0;
+  uint32_t predicated_alu_count = 0;
   std::vector<uint32_t> spirv;
   std::string note;
 };
@@ -176,14 +224,55 @@ constexpr uint32_t kAlphaTest = 1u << 1;
 constexpr uint32_t kSwappedTexcoords = 1u << 2;
 constexpr uint32_t kHalfPixelOffset = 1u << 3;
 constexpr uint32_t kReverseZ = 1u << 4;
+constexpr uint32_t kAlphaToCoverage = 1u << 5;
+constexpr uint32_t kBicubicFilter = 1u << 6;
 }  // namespace xenos_spec
 
+struct ParsedShaderContainer;
+struct DecodedVertexDecl;
+
 struct XenosTranslateOptions {
-  bool use_hw_cubemap = false;          // Emits TextureCube (Dim=Cube) instead of face math
-  bool emit_alpha_test_spec = false;    // Emits SpecId-0-guarded alpha-test OpKill in PS
-  bool emit_half_pixel_offset = false;  // Applies Xenos half-pixel offset via push constants in VS
-  uint32_t swapped_texcoord_mask = 0;   // Re-swizzles 16-bit TEXCOORD (.yxwz) after flat-32 swap
+  bool use_hw_cubemap = false;             // Emits TextureCube (Dim=Cube) instead of face math
+  bool emit_alpha_test_spec = false;       // Emits SpecId-0-guarded alpha-test OpKill in PS
+  bool emit_alpha_to_coverage_spec = false;// Emits SpecId-0 fwidth alpha-to-coverage sharpen
+  bool emit_half_pixel_offset = false;     // Applies Xenos half-pixel offset via push constants in VS
+  bool emit_invert_clip_y = false;         // Matches DXC -fvk-invert-y (D3D9 Y-up -> Vulkan Y-down)
+  bool enforce_ps_224_constants = true;    // Caps PS float4 UBO bank to 224 (VS = 256)
+  bool clamp_nan_inf = true;               // Clamps Rcp/Rsq/Log to [-FLT_MAX, FLT_MAX]
+  uint32_t swapped_texcoord_mask = 0;      // Re-swizzles 16-bit TEXCOORD (.yxwz) after flat-32 swap
+  const ParsedShaderContainer* container = nullptr;
+  const DecodedVertexDecl* vertex_decl = nullptr;
 };
+
+// Authentic Xenos Fetch instruction bitfields (verified against XenosRecomp/shader_code.h).
+struct DecodedTexFetch {
+  uint8_t opcode = 0;
+  uint8_t src_reg = 0;
+  uint8_t dst_reg = 0;
+  uint8_t const_index = 0;   // Word0 [24:20] — NOT [16:12]!
+  uint8_t src_swizzle = 0;   // Word0 [31:26]
+  uint16_t dst_swizzle = 0;  // Word1 [11:0] (3 bits x 4 channels)
+  uint8_t dimension = 1;     // Word2 [15:14]: 0=1D, 1=2D, 2=3D, 3=Cube
+  int8_t offset_x = 0;       // Word2 [20:16] signed 5-bit (units of 0.5 texels)
+  int8_t offset_y = 0;       // Word2 [25:21] signed 5-bit
+  int8_t offset_z = 0;       // Word2 [30:26] signed 5-bit
+  bool is_predicated = false;
+  bool pred_condition = false;
+};
+
+struct DecodedVtxFetch {
+  uint8_t opcode = 0;
+  uint8_t src_reg = 0;
+  uint8_t dst_reg = 0;       // Word0 [17:12]
+  uint8_t const_index = 0;   // Word0 [24:20]
+  uint8_t stride = 0;        // Word2 [7:0]
+  int32_t offset = 0;        // Word2 [30:8] signed 23-bit
+  bool is_mini_fetch = false;
+  bool is_predicated = false;
+};
+
+DecodedTexFetch DecodeXenosTexFetch(uint32_t fw0, uint32_t fw1, uint32_t fw2);
+DecodedVtxFetch DecodeXenosVtxFetch(uint32_t fw0, uint32_t fw1, uint32_t fw2);
 
 // Returns true when CF stream contains no loops, calls, or jumps (safe to flatten).
 bool IsSimpleControlFlow(const uint32_t* dwords, size_t dword_count);

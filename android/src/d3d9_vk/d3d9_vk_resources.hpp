@@ -151,6 +151,9 @@ struct GraphicsPipelineCreateParams {
   D3D9PrimitiveType primitive = D3D9PrimitiveType::kTriangleList;
   const D3D9State* state = nullptr;
   const VertexInputLayoutDesc* vertex_input = nullptr;
+  bool has_spec_flags = false;
+  uint32_t vs_spec_flags = 0;
+  uint32_t ps_spec_flags = 0;
 };
 
 class VkPipelinePool {
