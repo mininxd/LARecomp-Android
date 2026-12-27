@@ -1010,7 +1010,7 @@ void MclaApp::ApplyHostDefaults() {
       {"async_shader_compilation", "true"},
       {"vulkan_async_placeholder_pipelines", "false"},
       {"vulkan_startup_pipeline_warm_budget_ms", "2000"},
-      {"vulkan_threaded_submission_split_draws", "350"},
+      {"vulkan_threaded_submission_split_draws", "1000"},
       {"vulkan_occlusion_query_in_render_pass", "true"},
       {"vulkan_occlusion_query_precise", "false"},
       {"vulkan_tight_render_area", "true"},

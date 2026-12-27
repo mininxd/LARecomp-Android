@@ -1,0 +1,80 @@
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -5169,10 +5169,16 @@
+   g_draw_counter.fetch_add(1, std::memory_order_relaxed);
+   struct DrawCpuScope {
+     uint64_t start;
++    bool enabled;
+     ~DrawCpuScope() {
+-      g_draw_cpu_us.fetch_add(CounterNowMicros() - start, std::memory_order_relaxed);
+-    }
+-  } draw_cpu_scope{CounterNowMicros()};
++      if (enabled) {
++        g_draw_cpu_us.fetch_add((CounterNowMicros() - start) << 4, std::memory_order_relaxed);
++      }
++    }
++  };
++  static thread_local uint64_t draw_cpu_sample_counter = 0;
++  const bool sample_draw_cpu = (++draw_cpu_sample_counter & UINT64_C(15)) == 0;
++  DrawCpuScope draw_cpu_scope{sample_draw_cpu ? CounterNowMicros() : 0, sample_draw_cpu};
+ #if XE_GPU_FINE_GRAINED_DRAW_SCOPES
+   SCOPE_profile_cpu_f("gpu");
+ #endif  // XE_GPU_FINE_GRAINED_DRAW_SCOPES
+@@ -5649,18 +5655,15 @@
+     return draw_fail("render_target_update");
+   }
+   {
+-    const auto surface_info = regs.Get<reg::RB_SURFACE_INFO>();
+     const auto color0_info =
+         regs.Get<reg::RB_COLOR_INFO>(reg::RB_COLOR_INFO::rt_register_indices[0]);
+     const auto depth_info = regs.Get<reg::RB_DEPTH_INFO>();
+-    const auto cull_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
+-    const uint32_t blend0 = regs[reg::RB_BLENDCONTROL::rt_register_indices[0]] & 0x1FFF1FFF;
+     const uint64_t vs_hash = vertex_shader->ucode_data_hash();
+     const uint64_t ps_hash = pixel_shader ? pixel_shader->ucode_data_hash() : 0ULL;
++    const auto* last_fb = render_target_cache_->last_update_framebuffer();
+     const VkExtent2D fb_extent =
+-        render_target_cache_->last_update_framebuffer()
+-            ? render_target_cache_->last_update_framebuffer()->host_extent
+-            : VkExtent2D{uint32_t(surface_info.surface_pitch), 0u};
++        last_fb ? last_fb->host_extent
++                : VkExtent2D{uint32_t(regs.Get<reg::RB_SURFACE_INFO>().surface_pitch), 0u};
+     const uint64_t pair_key =
+         vs_hash ^ ((ps_hash << 19) | (ps_hash >> 45)) ^
+         (uint64_t(uint32_t(color0_info.color_format)) << 48) ^
+@@ -5688,6 +5691,7 @@
+     st.verts += primitive_processing_result.host_draw_vertex_count;
+ 
+     if (diag_logged_shader_sigs_.size() < 4096) {
++      const uint32_t blend0 = regs[reg::RB_BLENDCONTROL::rt_register_indices[0]] & 0x1FFF1FFF;
+       const uint64_t sig_key =
+           pair_key ^ (uint64_t(blend0) << 12) ^
+           (uint64_t(normalized_color_mask) << 2) ^
+@@ -5699,6 +5703,8 @@
+         diag_last_shader_sig_key_ = sig_key;
+         diag_has_last_shader_sig_ = true;
+         if (diag_logged_shader_sigs_.insert(sig_key).second) {
++          const auto surface_info = regs.Get<reg::RB_SURFACE_INFO>();
++          const auto cull_cntl = regs.Get<reg::PA_SU_SC_MODE_CNTL>();
+           REXGPU_INFO(
+               "[DIAG] Shader rendered #{}: vs={:016X} ps={:016X} prim={} {}x{} scene={} post={} "
+               "rt0=(fmt={} base=0x{:X} bias={} blend=0x{:08X} mask=0x{:X}) depth=(fmt={} base=0x{:X}) "
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -5768,10 +5768,10 @@
+     const bool clear_only_full_rt =
+         current_transfers.empty() && resolve_clear_needed && resolve_clear_rect.rect.offset.x <= 0 &&
+         resolve_clear_rect.rect.offset.y <= 0 &&
+-        uint32_t(resolve_clear_rect.rect.offset.x) + resolve_clear_rect.rect.extent.width >=
+-            dest_host_width &&
+-        uint32_t(resolve_clear_rect.rect.offset.y) + resolve_clear_rect.rect.extent.height >=
+-            dest_host_height;
++        int64_t(resolve_clear_rect.rect.offset.x) + int64_t(resolve_clear_rect.rect.extent.width) >=
++            int64_t(dest_host_width) &&
++        int64_t(resolve_clear_rect.rect.offset.y) + int64_t(resolve_clear_rect.rect.extent.height) >=
++            int64_t(dest_host_height);
+     if (clear_only_full_rt) {
+       transfer_render_pass_key.load_op_dont_care = 1;
+     }

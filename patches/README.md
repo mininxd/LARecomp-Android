@@ -112,6 +112,10 @@ clean checkout:
 24. `rexglue-android-frame-telemetry.patch` — report actual scene and output
     dimensions and scale, and collect nonblocking Vulkan timestamp pairs around
     queue submissions for average GPU queue time in Android telemetry.
+25. `rexglue-android-universal-tbdr-opt.patch` — sample per-draw CPU timing
+    at 1/16 to cut `steady_clock::now()` and atomic cache-line overhead in
+    `IssueDraw`, defer diagnostic register reads behind the signature cache,
+    and use signed 64-bit bounds math for `LOAD_OP_DONT_CARE` full-RT clears.
 
 The first patch is a combined source delta and is intentionally pinned by
 SHA-256 in `scripts/ci/check_pins.py`; it is not described as Android-only.
