@@ -6,10 +6,18 @@
 namespace mcla::d3d9_vk {
 
 #ifdef D3D9_VK_HAS_VULKAN
-VkBackend::VkBackend(VkResourceProvider provider) : provider_(std::move(provider)) {}
+VkBackend::VkBackend(VkResourceProvider provider, const VkDispatch* dispatch)
+    : provider_(std::move(provider)), dispatch_(dispatch) {}
 
 ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) {
   ReplaySummary summary;
+  if (!dispatch_ || !dispatch_->cmd_begin_render_pass || !dispatch_->cmd_end_render_pass ||
+      !dispatch_->cmd_bind_pipeline || !dispatch_->cmd_set_viewport ||
+      !dispatch_->cmd_set_scissor || !dispatch_->cmd_bind_vertex_buffers ||
+      !dispatch_->cmd_bind_index_buffer || !dispatch_->cmd_clear_attachments ||
+      !dispatch_->cmd_draw || !dispatch_->cmd_draw_indexed) {
+    return summary;
+  }
   bool in_pass = false;
   VkExtent2D active_extent{1280, 720};
 
@@ -32,7 +40,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         bi.framebuffer = fb;
         bi.renderArea.offset = {0, 0};
         bi.renderArea.extent = active_extent;
-        vkCmdBeginRenderPass(cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
+        dispatch_->cmd_begin_render_pass(cmd, &bi, VK_SUBPASS_CONTENTS_INLINE);
         in_pass = true;
         ++summary.render_passes;
         if (c.load_op_dont_care) ++summary.dont_care_passes;
@@ -40,7 +48,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
       }
       case CmdType::kEndPass:
         if (in_pass) {
-          vkCmdEndRenderPass(cmd);
+          dispatch_->cmd_end_render_pass(cmd);
           in_pass = false;
         }
         break;
@@ -48,7 +56,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         if (!in_pass || !provider_.get_pipeline) break;
         VkPipeline pipe = provider_.get_pipeline(c.pipeline, static_cast<D3D9PrimitiveType>(c.u0));
         if (pipe != VK_NULL_HANDLE) {
-          vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
+          dispatch_->cmd_bind_pipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipe);
           ++summary.pipelines_bound;
         }
         break;
@@ -62,7 +70,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         vp.height = c.viewport.height;
         vp.minDepth = c.viewport.min_z;
         vp.maxDepth = c.viewport.max_z;
-        vkCmdSetViewport(cmd, 0, 1, &vp);
+        dispatch_->cmd_set_viewport(cmd, 0, 1, &vp);
         break;
       }
       case CmdType::kSetScissor: {
@@ -72,7 +80,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         sc.offset.y = std::max<int32_t>(0, c.scissor.y);
         sc.extent.width = c.scissor.width ? c.scissor.width : active_extent.width;
         sc.extent.height = c.scissor.height ? c.scissor.height : active_extent.height;
-        vkCmdSetScissor(cmd, 0, 1, &sc);
+        dispatch_->cmd_set_scissor(cmd, 0, 1, &sc);
         break;
       }
       case CmdType::kBindIndexBuffer: {
@@ -81,7 +89,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         VkDeviceSize off = 0;
         VkIndexType idx_type = VK_INDEX_TYPE_UINT16;
         if (provider_.resolve_index_buffer(c.u0, c.u1, buf, off, idx_type) && buf) {
-          vkCmdBindIndexBuffer(cmd, buf, off, idx_type);
+          dispatch_->cmd_bind_index_buffer(cmd, buf, off, idx_type);
           ++summary.index_buffers_bound;
         }
         break;
@@ -111,20 +119,20 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
                               c.clear.rect.height ? c.clear.rect.height : active_extent.height};
           rect.baseArrayLayer = 0;
           rect.layerCount = 1;
-          vkCmdClearAttachments(cmd, count, atts, 1, &rect);
+          dispatch_->cmd_clear_attachments(cmd, count, atts, 1, &rect);
           ++summary.clears;
         }
         break;
       }
       case CmdType::kDraw:
         if (in_pass) {
-          vkCmdDraw(cmd, c.u1, 1, c.u0, 0);
+          dispatch_->cmd_draw(cmd, c.u1, 1, c.u0, 0);
           ++summary.draws;
         }
         break;
       case CmdType::kDrawIndexed:
         if (in_pass) {
-          vkCmdDrawIndexed(cmd, c.u1, 1, c.u0, c.i0, 0);
+          dispatch_->cmd_draw_indexed(cmd, c.u1, 1, c.u0, c.i0, 0);
           ++summary.draws;
         }
         break;
@@ -146,7 +154,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
         VkDeviceSize off = 0;
         if (provider_.resolve_vertex_buffer(c.u0, c.u1, c.u2, buf, off) && buf) {
           const uint32_t slot = static_cast<uint32_t>(c.i0);
-          vkCmdBindVertexBuffers(cmd, slot, 1, &buf, &off);
+          dispatch_->cmd_bind_vertex_buffers(cmd, slot, 1, &buf, &off);
           ++summary.vertex_buffers_bound;
         }
         break;
@@ -154,7 +162,7 @@ ReplaySummary VkBackend::Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue) 
     }
   }
   if (in_pass) {
-    vkCmdEndRenderPass(cmd);
+    dispatch_->cmd_end_render_pass(cmd);
   }
   return summary;
 }

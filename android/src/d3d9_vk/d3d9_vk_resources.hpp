@@ -11,6 +11,7 @@
 #include "d3d9_state.hpp"
 #include "d3d9_types.hpp"
 #include "d3d9_vdecl.hpp"
+#include "d3d9_vk_dispatch.hpp"
 
 #ifdef D3D9_VK_HAS_VULKAN
 #include <vulkan/vulkan.h>
@@ -103,7 +104,7 @@ VkSampleCountFlagBits MapMsaaSamples(uint32_t samples);
 // Vulkan 1.1 render-pass cache with TBDR load/store optimization.
 class VkRenderPassCache {
  public:
-  explicit VkRenderPassCache(VkDevice device);
+  VkRenderPassCache(VkDevice device, const VkDispatch* dispatch);
   ~VkRenderPassCache();
 
   VkRenderPassCache(const VkRenderPassCache&) = delete;
@@ -115,13 +116,14 @@ class VkRenderPassCache {
 
  private:
   VkDevice device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   std::unordered_map<RenderPassKey, VkRenderPass, RenderPassKeyHash> cache_;
 };
 
 // Vulkan 1.1 framebuffer cache keyed by (render_pass, views, dimensions).
 class VkFramebufferCache {
  public:
-  explicit VkFramebufferCache(VkDevice device);
+  VkFramebufferCache(VkDevice device, const VkDispatch* dispatch);
   ~VkFramebufferCache();
 
   VkFramebufferCache(const VkFramebufferCache&) = delete;
@@ -134,6 +136,7 @@ class VkFramebufferCache {
 
  private:
   VkDevice device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   std::unordered_map<FramebufferKey, VkFramebuffer, FramebufferKeyHash> cache_;
 };
 
@@ -152,7 +155,8 @@ struct GraphicsPipelineCreateParams {
 
 class VkPipelinePool {
  public:
-  VkPipelinePool(VkDevice device, VkPipelineCache vk_cache = VK_NULL_HANDLE);
+  VkPipelinePool(VkDevice device, const VkDispatch* dispatch,
+                 VkPipelineCache vk_cache = VK_NULL_HANDLE);
   ~VkPipelinePool();
 
   VkPipelinePool(const VkPipelinePool&) = delete;
@@ -164,6 +168,7 @@ class VkPipelinePool {
 
  private:
   VkDevice device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   VkPipelineCache vk_cache_ = VK_NULL_HANDLE;
   std::unordered_map<uint64_t, VkPipeline> pipelines_;
 };
@@ -171,8 +176,8 @@ class VkPipelinePool {
 // Host-visible Vulkan upload ring buffer for per-frame vertex/index/uniform streaming.
 class VkUploadRing {
  public:
-  VkUploadRing(VkDevice device, VkPhysicalDevice phys_device, size_t capacity_bytes,
-               VkBufferUsageFlags usage, uint32_t frame_slots = 3);
+  VkUploadRing(VkDevice device, VkPhysicalDevice phys_device, const VkDispatch* dispatch,
+               size_t capacity_bytes, VkBufferUsageFlags usage, uint32_t frame_slots = 3);
   ~VkUploadRing();
 
   VkUploadRing(const VkUploadRing&) = delete;
@@ -196,6 +201,7 @@ class VkUploadRing {
  private:
   VkDevice device_ = VK_NULL_HANDLE;
   VkPhysicalDevice phys_device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   VkBufferUsageFlags usage_ = 0;
   LinearRingAllocator allocator_;
   VkBuffer buffer_ = VK_NULL_HANDLE;

@@ -62,16 +62,34 @@ set(MCLA_D3D9_VK_SOURCES
     src/d3d9_vk/d3d9_state.cpp
     src/d3d9_vk/d3d9_vdecl.cpp
     src/d3d9_vk/d3d9_texture.cpp
+    src/d3d9_vk/d3d9_mip_cube.cpp
+    src/d3d9_vk/d3d9_bcn_decode.cpp
+    src/d3d9_vk/d3d9_prim_expand.cpp
+    src/d3d9_vk/d3d9_buffer_cache.cpp
+    src/d3d9_vk/d3d9_edram_alias.cpp
+    src/d3d9_vk/d3d9_device_state_decoder.cpp
+    src/d3d9_vk/d3d9_draw_batcher.cpp
     src/d3d9_vk/d3d9_vk_resources.cpp
+    src/d3d9_vk/d3d9_vk_dispatch.cpp
+    src/d3d9_vk/d3d9_pipeline_persist.cpp
+    src/d3d9_vk/d3d9_image_pool.cpp
+    src/d3d9_vk/d3d9_presenter.cpp
     src/d3d9_vk/d3d9_descriptors.cpp
     src/d3d9_vk/d3d9_shader_cache.cpp
+    src/d3d9_vk/d3d9_xenos_spirv.cpp
+    src/d3d9_vk/d3d9_frame_graph.cpp
+    src/d3d9_vk/d3d9_intercept_table.cpp
     src/d3d9_vk/d3d9_hooks.cpp
     src/d3d9_vk/d3d9_cmd_queue.cpp
     src/d3d9_vk/d3d9_vk_backend.cpp
+    src/d3d9_vk/d3d9_vk_executor.cpp
+    src/d3d9_vk/d3d9_runtime_bridge.cpp
+    src/d3d9_vk/d3d9_live_hooks.cpp
+    src/d3d9_vk/d3d9_guest_adapter.cpp
 )
 add_library(mcla_d3d9_vk STATIC ${MCLA_D3D9_VK_SOURCES})
 target_include_directories(mcla_d3d9_vk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d9_vk)
-target_compile_definitions(mcla_d3d9_vk PUBLIC D3D9_VK_HAS_VULKAN)
+target_compile_definitions(mcla_d3d9_vk PUBLIC D3D9_VK_HAS_VULKAN VK_NO_PROTOTYPES)
 if(ANDROID)
     target_compile_options(mcla_d3d9_vk PRIVATE -Wall -Wextra -Werror)
 endif()

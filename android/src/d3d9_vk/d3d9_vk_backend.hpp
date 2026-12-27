@@ -7,6 +7,7 @@
 #include <functional>
 
 #include "d3d9_cmd_queue.hpp"
+#include "d3d9_vk_dispatch.hpp"
 
 #ifdef D3D9_VK_HAS_VULKAN
 #include <vulkan/vulkan.h>
@@ -46,11 +47,12 @@ struct VkResourceProvider {
 
 class VkBackend {
  public:
-  explicit VkBackend(VkResourceProvider provider);
+  VkBackend(VkResourceProvider provider, const VkDispatch* dispatch = nullptr);
   ReplaySummary Replay(VkCommandBuffer cmd, const D3D9CmdQueue& queue);
 
  private:
   VkResourceProvider provider_;
+  const VkDispatch* dispatch_ = nullptr;
 };
 #else
 // Host-side dry-run backend used for unit tests without the Android NDK Vulkan SDK.

@@ -9,6 +9,8 @@
 #include <unordered_map>
 #include <vector>
 
+#include "d3d9_vk_dispatch.hpp"
+
 #ifdef D3D9_VK_HAS_VULKAN
 #include <vulkan/vulkan.h>
 #endif
@@ -83,7 +85,7 @@ struct ShaderCacheStats {
 #ifdef D3D9_VK_HAS_VULKAN
 class VkShaderModuleCache {
  public:
-  VkShaderModuleCache(VkDevice device, ShaderDiskCache& disk_cache,
+  VkShaderModuleCache(VkDevice device, const VkDispatch* dispatch, ShaderDiskCache& disk_cache,
                       ShaderTranslatorFn translator = nullptr);
   ~VkShaderModuleCache();
 
@@ -99,6 +101,7 @@ class VkShaderModuleCache {
 
  private:
   VkDevice device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   ShaderDiskCache& disk_cache_;
   ShaderTranslatorFn translator_;
   std::unordered_map<ShaderKey, VkShaderModule, ShaderKeyHash> modules_;

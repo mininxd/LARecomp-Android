@@ -163,15 +163,20 @@ bool ShaderDiskCache::LoadFromFile(const std::string& path) {
 
 #ifdef D3D9_VK_HAS_VULKAN
 
-VkShaderModuleCache::VkShaderModuleCache(VkDevice device, ShaderDiskCache& disk_cache,
+VkShaderModuleCache::VkShaderModuleCache(VkDevice device, const VkDispatch* dispatch,
+                                         ShaderDiskCache& disk_cache,
                                          ShaderTranslatorFn translator)
-    : device_(device), disk_cache_(disk_cache), translator_(std::move(translator)) {}
+    : device_(device),
+      dispatch_(dispatch),
+      disk_cache_(disk_cache),
+      translator_(std::move(translator)) {}
 
 VkShaderModuleCache::~VkShaderModuleCache() { Clear(); }
 
 VkShaderModule VkShaderModuleCache::CreateFromSpirv(const ShaderKey& key,
                                                     const uint32_t* words, size_t word_count) {
-  if (!device_ || !ValidateSpirvBinary(words, word_count).valid) {
+  if (!device_ || !dispatch_ || !dispatch_->create_shader_module ||
+      !ValidateSpirvBinary(words, word_count).valid) {
     ++stats_.failed;
     return VK_NULL_HANDLE;
   }
@@ -181,13 +186,13 @@ VkShaderModule VkShaderModuleCache::CreateFromSpirv(const ShaderKey& key,
   ci.pCode = words;
 
   VkShaderModule mod = VK_NULL_HANDLE;
-  if (vkCreateShaderModule(device_, &ci, nullptr, &mod) != VK_SUCCESS) {
+  if (dispatch_->create_shader_module(device_, &ci, nullptr, &mod) != VK_SUCCESS) {
     ++stats_.failed;
     return VK_NULL_HANDLE;
   }
   auto it = modules_.find(key);
-  if (it != modules_.end() && it->second != VK_NULL_HANDLE) {
-    vkDestroyShaderModule(device_, it->second, nullptr);
+  if (it != modules_.end() && it->second != VK_NULL_HANDLE && dispatch_->destroy_shader_module) {
+    dispatch_->destroy_shader_module(device_, it->second, nullptr);
   }
   modules_[key] = mod;
   return mod;
@@ -224,10 +229,10 @@ VkShaderModule VkShaderModuleCache::GetOrCreate(const ShaderKey& key) {
 }
 
 void VkShaderModuleCache::Clear() {
-  if (device_) {
+  if (device_ && dispatch_ && dispatch_->destroy_shader_module) {
     for (auto& [_, mod] : modules_) {
       if (mod != VK_NULL_HANDLE) {
-        vkDestroyShaderModule(device_, mod, nullptr);
+        dispatch_->destroy_shader_module(device_, mod, nullptr);
       }
     }
   }

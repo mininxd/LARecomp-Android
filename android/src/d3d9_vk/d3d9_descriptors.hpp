@@ -8,6 +8,7 @@
 #include <cstdint>
 
 #include "d3d9_state.hpp"
+#include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_resources.hpp"
 
 #ifdef D3D9_VK_HAS_VULKAN
@@ -77,7 +78,8 @@ struct DescriptorStats {
 // Core Vulkan 1.1 descriptor & pipeline-layout manager with frame-ringed pools.
 class VkDescriptorManager {
  public:
-  VkDescriptorManager(VkDevice device, uint32_t frame_slots = 3, uint32_t max_sets_per_frame = 2048);
+  VkDescriptorManager(VkDevice device, const VkDispatch* dispatch,
+                      uint32_t frame_slots = 3, uint32_t max_sets_per_frame = 2048);
   ~VkDescriptorManager();
 
   VkDescriptorManager(const VkDescriptorManager&) = delete;
@@ -106,6 +108,7 @@ class VkDescriptorManager {
 
  private:
   VkDevice device_ = VK_NULL_HANDLE;
+  const VkDispatch* dispatch_ = nullptr;
   uint32_t frame_slots_ = 3;
   uint32_t max_sets_per_frame_ = 2048;
   uint32_t current_slot_ = 0;

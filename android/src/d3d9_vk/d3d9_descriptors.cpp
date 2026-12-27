@@ -56,16 +56,20 @@ void ConstantBankCache::RecordPsReused() { ++ps_reused; }
 
 #ifdef D3D9_VK_HAS_VULKAN
 
-VkDescriptorManager::VkDescriptorManager(VkDevice device, uint32_t frame_slots,
-                                         uint32_t max_sets_per_frame)
+VkDescriptorManager::VkDescriptorManager(VkDevice device, const VkDispatch* dispatch,
+                                         uint32_t frame_slots, uint32_t max_sets_per_frame)
     : device_(device),
+      dispatch_(dispatch),
       frame_slots_(std::max(1u, frame_slots)),
       max_sets_per_frame_(std::max(64u, max_sets_per_frame)) {}
 
 VkDescriptorManager::~VkDescriptorManager() { Destroy(); }
 
 bool VkDescriptorManager::Init() {
-  if (!device_) return false;
+  if (!device_ || !dispatch_ || !dispatch_->create_descriptor_set_layout ||
+      !dispatch_->create_pipeline_layout || !dispatch_->create_descriptor_pool) {
+    return false;
+  }
 
   std::array<VkDescriptorSetLayoutBinding, 2 + descriptor_bindings::kMaxSamplers> bindings{};
   bindings[0].binding = descriptor_bindings::kVsConstants;
@@ -90,7 +94,8 @@ bool VkDescriptorManager::Init() {
   dsl_ci.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO;
   dsl_ci.bindingCount = static_cast<uint32_t>(bindings.size());
   dsl_ci.pBindings = bindings.data();
-  if (vkCreateDescriptorSetLayout(device_, &dsl_ci, nullptr, &set_layout_) != VK_SUCCESS) {
+  if (dispatch_->create_descriptor_set_layout(device_, &dsl_ci, nullptr, &set_layout_) !=
+      VK_SUCCESS) {
     Destroy();
     return false;
   }
@@ -106,7 +111,8 @@ bool VkDescriptorManager::Init() {
   pl_ci.pSetLayouts = &set_layout_;
   pl_ci.pushConstantRangeCount = 1;
   pl_ci.pPushConstantRanges = &push_range;
-  if (vkCreatePipelineLayout(device_, &pl_ci, nullptr, &pipeline_layout_) != VK_SUCCESS) {
+  if (dispatch_->create_pipeline_layout(device_, &pl_ci, nullptr, &pipeline_layout_) !=
+      VK_SUCCESS) {
     Destroy();
     return false;
   }
@@ -124,7 +130,8 @@ bool VkDescriptorManager::Init() {
     pool_ci.maxSets = max_sets_per_frame_;
     pool_ci.poolSizeCount = 2;
     pool_ci.pPoolSizes = pool_sizes;
-    if (vkCreateDescriptorPool(device_, &pool_ci, nullptr, &frame_pools_[i]) != VK_SUCCESS) {
+    if (dispatch_->create_descriptor_pool(device_, &pool_ci, nullptr, &frame_pools_[i]) !=
+        VK_SUCCESS) {
       Destroy();
       return false;
     }
@@ -133,18 +140,20 @@ bool VkDescriptorManager::Init() {
 }
 
 void VkDescriptorManager::Destroy() {
-  if (device_) {
-    for (VkDescriptorPool pool : frame_pools_) {
-      if (pool != VK_NULL_HANDLE) {
-        vkDestroyDescriptorPool(device_, pool, nullptr);
+  if (device_ && dispatch_) {
+    if (dispatch_->destroy_descriptor_pool) {
+      for (VkDescriptorPool pool : frame_pools_) {
+        if (pool != VK_NULL_HANDLE) {
+          dispatch_->destroy_descriptor_pool(device_, pool, nullptr);
+        }
       }
     }
-    if (pipeline_layout_ != VK_NULL_HANDLE) {
-      vkDestroyPipelineLayout(device_, pipeline_layout_, nullptr);
+    if (pipeline_layout_ != VK_NULL_HANDLE && dispatch_->destroy_pipeline_layout) {
+      dispatch_->destroy_pipeline_layout(device_, pipeline_layout_, nullptr);
       pipeline_layout_ = VK_NULL_HANDLE;
     }
-    if (set_layout_ != VK_NULL_HANDLE) {
-      vkDestroyDescriptorSetLayout(device_, set_layout_, nullptr);
+    if (set_layout_ != VK_NULL_HANDLE && dispatch_->destroy_descriptor_set_layout) {
+      dispatch_->destroy_descriptor_set_layout(device_, set_layout_, nullptr);
       set_layout_ = VK_NULL_HANDLE;
     }
   }
@@ -154,9 +163,10 @@ void VkDescriptorManager::Destroy() {
 
 void VkDescriptorManager::BeginFrame(uint32_t frame_index) {
   current_slot_ = frame_index % frame_slots_;
-  if (device_ && current_slot_ < frame_pools_.size() &&
+  if (device_ && dispatch_ && dispatch_->reset_descriptor_pool &&
+      current_slot_ < frame_pools_.size() &&
       frame_pools_[current_slot_] != VK_NULL_HANDLE) {
-    vkResetDescriptorPool(device_, frame_pools_[current_slot_], 0);
+    dispatch_->reset_descriptor_pool(device_, frame_pools_[current_slot_], 0);
     ++pool_resets_;
   }
   bank_cache_.ResetFrame();
@@ -167,7 +177,9 @@ VkDescriptorSet VkDescriptorManager::AllocateAndWrite(
     VkBuffer ps_ubo, VkDeviceSize ps_range,
     const std::array<VkDescriptorImageInfo, kMaxTextureSlots>& samplers,
     uint32_t active_sampler_mask) {
-  if (!device_ || set_layout_ == VK_NULL_HANDLE || current_slot_ >= frame_pools_.size()) {
+  if (!device_ || !dispatch_ || !dispatch_->allocate_descriptor_sets ||
+      !dispatch_->update_descriptor_sets || set_layout_ == VK_NULL_HANDLE ||
+      current_slot_ >= frame_pools_.size()) {
     return VK_NULL_HANDLE;
   }
   VkDescriptorSetAllocateInfo ai{};
@@ -177,7 +189,7 @@ VkDescriptorSet VkDescriptorManager::AllocateAndWrite(
   ai.pSetLayouts = &set_layout_;
 
   VkDescriptorSet set = VK_NULL_HANDLE;
-  if (vkAllocateDescriptorSets(device_, &ai, &set) != VK_SUCCESS) {
+  if (dispatch_->allocate_descriptor_sets(device_, &ai, &set) != VK_SUCCESS) {
     return VK_NULL_HANDLE;
   }
   ++sets_allocated_;
@@ -220,7 +232,7 @@ VkDescriptorSet VkDescriptorManager::AllocateAndWrite(
   }
 
   if (write_count > 0) {
-    vkUpdateDescriptorSets(device_, write_count, writes.data(), 0, nullptr);
+    dispatch_->update_descriptor_sets(device_, write_count, writes.data(), 0, nullptr);
   }
   return set;
 }

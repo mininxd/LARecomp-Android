@@ -79,10 +79,11 @@ uint32_t MapDepthTargetVkFormat(uint32_t d3d_depth_format) {
 
 namespace {
 
-uint32_t FindMemoryType(VkPhysicalDevice phys, uint32_t type_filter,
+uint32_t FindMemoryType(VkPhysicalDevice phys, const VkDispatch* dispatch, uint32_t type_filter,
                         VkMemoryPropertyFlags properties) {
+  if (!dispatch || !dispatch->get_physical_device_memory_properties) return UINT32_MAX;
   VkPhysicalDeviceMemoryProperties mem_props{};
-  vkGetPhysicalDeviceMemoryProperties(phys, &mem_props);
+  dispatch->get_physical_device_memory_properties(phys, &mem_props);
   for (uint32_t i = 0; i < mem_props.memoryTypeCount; ++i) {
     if ((type_filter & (1u << i)) &&
         (mem_props.memoryTypes[i].propertyFlags & properties) == properties) {
@@ -168,7 +169,8 @@ VkSampleCountFlagBits MapMsaaSamples(uint32_t samples) {
   return VK_SAMPLE_COUNT_1_BIT;
 }
 
-VkRenderPassCache::VkRenderPassCache(VkDevice device) : device_(device) {}
+VkRenderPassCache::VkRenderPassCache(VkDevice device, const VkDispatch* dispatch)
+    : device_(device), dispatch_(dispatch) {}
 
 VkRenderPassCache::~VkRenderPassCache() { Clear(); }
 
@@ -177,7 +179,7 @@ VkRenderPass VkRenderPassCache::GetOrCreate(const RenderPassKey& key) {
   if (it != cache_.end()) {
     return it->second;
   }
-  if (!device_) return VK_NULL_HANDLE;
+  if (!device_ || !dispatch_ || !dispatch_->create_render_pass) return VK_NULL_HANDLE;
 
   VkAttachmentDescription atts[2]{};
   uint32_t att_count = 0;
@@ -254,7 +256,7 @@ VkRenderPass VkRenderPassCache::GetOrCreate(const RenderPassKey& key) {
   ci.pDependencies = &dep;
 
   VkRenderPass rp = VK_NULL_HANDLE;
-  if (vkCreateRenderPass(device_, &ci, nullptr, &rp) != VK_SUCCESS) {
+  if (dispatch_->create_render_pass(device_, &ci, nullptr, &rp) != VK_SUCCESS) {
     return VK_NULL_HANDLE;
   }
   cache_.emplace(key, rp);
@@ -262,23 +264,26 @@ VkRenderPass VkRenderPassCache::GetOrCreate(const RenderPassKey& key) {
 }
 
 void VkRenderPassCache::Clear() {
-  if (device_) {
+  if (device_ && dispatch_ && dispatch_->destroy_render_pass) {
     for (auto& [_, rp] : cache_) {
       if (rp != VK_NULL_HANDLE) {
-        vkDestroyRenderPass(device_, rp, nullptr);
+        dispatch_->destroy_render_pass(device_, rp, nullptr);
       }
     }
   }
   cache_.clear();
 }
 
-VkFramebufferCache::VkFramebufferCache(VkDevice device) : device_(device) {}
+VkFramebufferCache::VkFramebufferCache(VkDevice device, const VkDispatch* dispatch)
+    : device_(device), dispatch_(dispatch) {}
 
 VkFramebufferCache::~VkFramebufferCache() { Clear(); }
 
 VkFramebuffer VkFramebufferCache::GetOrCreate(VkRenderPass rp, VkImageView color0,
                                               VkImageView depth, uint32_t width, uint32_t height) {
-  if (!device_ || rp == VK_NULL_HANDLE) return VK_NULL_HANDLE;
+  if (!device_ || !dispatch_ || !dispatch_->create_framebuffer || rp == VK_NULL_HANDLE) {
+    return VK_NULL_HANDLE;
+  }
   FramebufferKey key{};
   key.render_pass_handle = reinterpret_cast<uint64_t>(rp);
   key.color0_view_handle = reinterpret_cast<uint64_t>(color0);
@@ -307,7 +312,7 @@ VkFramebuffer VkFramebufferCache::GetOrCreate(VkRenderPass rp, VkImageView color
   ci.layers = 1;
 
   VkFramebuffer fb = VK_NULL_HANDLE;
-  if (vkCreateFramebuffer(device_, &ci, nullptr, &fb) != VK_SUCCESS) {
+  if (dispatch_->create_framebuffer(device_, &ci, nullptr, &fb) != VK_SUCCESS) {
     return VK_NULL_HANDLE;
   }
   cache_.emplace(key, fb);
@@ -315,18 +320,19 @@ VkFramebuffer VkFramebufferCache::GetOrCreate(VkRenderPass rp, VkImageView color
 }
 
 void VkFramebufferCache::Clear() {
-  if (device_) {
+  if (device_ && dispatch_ && dispatch_->destroy_framebuffer) {
     for (auto& [_, fb] : cache_) {
       if (fb != VK_NULL_HANDLE) {
-        vkDestroyFramebuffer(device_, fb, nullptr);
+        dispatch_->destroy_framebuffer(device_, fb, nullptr);
       }
     }
   }
   cache_.clear();
 }
 
-VkPipelinePool::VkPipelinePool(VkDevice device, VkPipelineCache vk_cache)
-    : device_(device), vk_cache_(vk_cache) {}
+VkPipelinePool::VkPipelinePool(VkDevice device, const VkDispatch* dispatch,
+                               VkPipelineCache vk_cache)
+    : device_(device), dispatch_(dispatch), vk_cache_(vk_cache) {}
 
 VkPipelinePool::~VkPipelinePool() { Clear(); }
 
@@ -336,8 +342,8 @@ VkPipeline VkPipelinePool::GetOrCreate(const PipelineKey& key,
   if (it != pipelines_.end()) {
     return it->second;
   }
-  if (!device_ || !params.state || !params.render_pass || !params.layout ||
-      !params.vs_module || !params.ps_module) {
+  if (!device_ || !dispatch_ || !dispatch_->create_graphics_pipelines || !params.state ||
+      !params.render_pass || !params.layout || !params.vs_module || !params.ps_module) {
     return VK_NULL_HANDLE;
   }
   const D3D9State& s = *params.state;
@@ -433,7 +439,8 @@ VkPipeline VkPipelinePool::GetOrCreate(const PipelineKey& key,
   pci.subpass = 0;
 
   VkPipeline pipe = VK_NULL_HANDLE;
-  if (vkCreateGraphicsPipelines(device_, vk_cache_, 1, &pci, nullptr, &pipe) != VK_SUCCESS) {
+  if (dispatch_->create_graphics_pipelines(device_, vk_cache_, 1, &pci, nullptr, &pipe) !=
+      VK_SUCCESS) {
     return VK_NULL_HANDLE;
   }
   pipelines_.emplace(key.hash, pipe);
@@ -441,39 +448,46 @@ VkPipeline VkPipelinePool::GetOrCreate(const PipelineKey& key,
 }
 
 void VkPipelinePool::Clear() {
-  if (device_) {
+  if (device_ && dispatch_ && dispatch_->destroy_pipeline) {
     for (auto& [_, pipe] : pipelines_) {
       if (pipe != VK_NULL_HANDLE) {
-        vkDestroyPipeline(device_, pipe, nullptr);
+        dispatch_->destroy_pipeline(device_, pipe, nullptr);
       }
     }
   }
   pipelines_.clear();
 }
 
-VkUploadRing::VkUploadRing(VkDevice device, VkPhysicalDevice phys_device, size_t capacity_bytes,
+VkUploadRing::VkUploadRing(VkDevice device, VkPhysicalDevice phys_device,
+                           const VkDispatch* dispatch, size_t capacity_bytes,
                            VkBufferUsageFlags usage, uint32_t frame_slots)
     : device_(device),
       phys_device_(phys_device),
+      dispatch_(dispatch),
       usage_(usage),
       allocator_(capacity_bytes, frame_slots) {}
 
 VkUploadRing::~VkUploadRing() { Destroy(); }
 
 bool VkUploadRing::Init() {
-  if (!device_ || !phys_device_ || allocator_.capacity() == 0) return false;
+  if (!device_ || !phys_device_ || !dispatch_ || !dispatch_->create_buffer ||
+      !dispatch_->get_buffer_memory_requirements || !dispatch_->allocate_memory ||
+      !dispatch_->bind_buffer_memory || !dispatch_->map_memory ||
+      allocator_.capacity() == 0) {
+    return false;
+  }
   VkBufferCreateInfo bci{};
   bci.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO;
   bci.size = allocator_.capacity();
   bci.usage = usage_;
   bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-  if (vkCreateBuffer(device_, &bci, nullptr, &buffer_) != VK_SUCCESS) {
+  if (dispatch_->create_buffer(device_, &bci, nullptr, &buffer_) != VK_SUCCESS) {
     return false;
   }
   VkMemoryRequirements req{};
-  vkGetBufferMemoryRequirements(device_, buffer_, &req);
+  dispatch_->get_buffer_memory_requirements(device_, buffer_, &req);
   const uint32_t mem_type = FindMemoryType(
-      phys_device_, req.memoryTypeBits,
+      phys_device_, dispatch_, req.memoryTypeBits,
       VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT);
   if (mem_type == UINT32_MAX) {
     Destroy();
@@ -483,16 +497,16 @@ bool VkUploadRing::Init() {
   mai.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO;
   mai.allocationSize = req.size;
   mai.memoryTypeIndex = mem_type;
-  if (vkAllocateMemory(device_, &mai, nullptr, &memory_) != VK_SUCCESS) {
+  if (dispatch_->allocate_memory(device_, &mai, nullptr, &memory_) != VK_SUCCESS) {
     Destroy();
     return false;
   }
-  if (vkBindBufferMemory(device_, buffer_, memory_, 0) != VK_SUCCESS) {
+  if (dispatch_->bind_buffer_memory(device_, buffer_, memory_, 0) != VK_SUCCESS) {
     Destroy();
     return false;
   }
   void* ptr = nullptr;
-  if (vkMapMemory(device_, memory_, 0, allocator_.capacity(), 0, &ptr) != VK_SUCCESS) {
+  if (dispatch_->map_memory(device_, memory_, 0, allocator_.capacity(), 0, &ptr) != VK_SUCCESS) {
     Destroy();
     return false;
   }
@@ -502,17 +516,17 @@ bool VkUploadRing::Init() {
 }
 
 void VkUploadRing::Destroy() {
-  if (device_) {
-    if (mapped_) {
-      vkUnmapMemory(device_, memory_);
+  if (device_ && dispatch_) {
+    if (mapped_ && dispatch_->unmap_memory) {
+      dispatch_->unmap_memory(device_, memory_);
       mapped_ = nullptr;
     }
-    if (buffer_ != VK_NULL_HANDLE) {
-      vkDestroyBuffer(device_, buffer_, nullptr);
+    if (buffer_ != VK_NULL_HANDLE && dispatch_->destroy_buffer) {
+      dispatch_->destroy_buffer(device_, buffer_, nullptr);
       buffer_ = VK_NULL_HANDLE;
     }
-    if (memory_ != VK_NULL_HANDLE) {
-      vkFreeMemory(device_, memory_, nullptr);
+    if (memory_ != VK_NULL_HANDLE && dispatch_->free_memory) {
+      dispatch_->free_memory(device_, memory_, nullptr);
       memory_ = VK_NULL_HANDLE;
     }
   }
