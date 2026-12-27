@@ -23,6 +23,7 @@ No existing `la/android/src/` files or runtime boolean switches are modified by 
 - `d3d9_presenter.hpp` / `d3d9_presenter.cpp` — Standalone `VK_NO_PROTOTYPES` `VkSwapchainKHR` & frame-in-flight presenter.
 - `d3d9_descriptors.hpp` / `d3d9_descriptors.cpp` — `ConstantBankCache` (VS/PS `float4[256]` bank hashing & dynamic UBO offset reuse), `VkDescriptorManager` (dynamic UBOs + 16 sampler slots + 16-byte push constants), and frame-ringed `VkDescriptorPool`.
 - `d3d9_shader_cache.hpp` / `d3d9_shader_cache.cpp` — SPIR-V header validator, `ShaderDiskCache` (`MCLASHDR` v1 atomic disk cache with FNV-1a checksums), and `VkShaderModuleCache`.
+- `d3d9_shader_container.hpp` / `d3d9_shader_container.cpp` — Xbox 360 `ShaderContainer` (`0x102A1100`) parser & scanner modeled after `hedge-dev/XenosRecomp`.
 - `d3d9_xenos_spirv.hpp` / `d3d9_xenos_spirv.cpp` — Clean-room Xbox 360 Xenos CF/ALU/Fetch decoder (`kCube`, `kDp2Add`, `kMax4`, `kDst`, `kCnd*`, `kKill*`, `kKillsOne`, structured `OpLoopMerge` loops) and pure-C++ SPIR-V 1.3 binary emitter (`spirv-val --target-env vulkan1.1` verified).
 - `d3d9_frame_graph.hpp` / `d3d9_frame_graph.cpp` — Universal Android TBDR pass compiler (transient depth `STORE_OP_DONT_CARE`, elided redundant resolves, empty-pass culling, and layout-barrier deduplication).
 - `d3d9_intercept_table.hpp` / `d3d9_intercept_table.cpp` — Verified `default.xex` `grcDevice`/D3D9 intercept descriptor table (8 verified entry points).

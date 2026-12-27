@@ -48,6 +48,20 @@ void ByteSwap32Buffer(const uint8_t* src, uint8_t* dst, size_t byte_count) {
   for (; i < byte_count; ++i) dst[i] = src[i];
 }
 
+void TranslateVertexBufferFlat32(const uint8_t* src, uint8_t* dst, size_t byte_count) {
+  ByteSwap32Buffer(src, dst, byte_count);
+}
+
+uint32_t ComputeSwappedTexcoordMask(const DecodedVertexDecl& decl) {
+  uint32_t mask = 0;
+  for (const auto& el : decl.elements) {
+    if (el.usage == DeclUsage::kTexCoord && el.needs_be_swap16 && el.usage_index < 32u) {
+      mask |= (1u << el.usage_index);
+    }
+  }
+  return mask;
+}
+
 void TranslateVertexStreamBe(const uint8_t* src, uint8_t* dst, uint32_t vertex_count,
                              uint32_t stride, const DecodedVertexDecl& decl, uint32_t stream_idx) {
   if (!src || !dst || vertex_count == 0 || stride == 0) return;

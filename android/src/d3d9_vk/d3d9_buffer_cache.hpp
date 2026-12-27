@@ -19,6 +19,12 @@ namespace mcla::d3d9_vk {
 void ByteSwap16Buffer(const uint8_t* src, uint8_t* dst, size_t byte_count);
 void ByteSwap32Buffer(const uint8_t* src, uint8_t* dst, size_t byte_count);
 
+// XenosRecomp-style flat 32-bit NEON vertex swap (avoids per-element CPU branching).
+// Caller passes ComputeSwappedTexcoordMask(decl) into the vertex shader so 16-bit TEXCOORD
+// elements are re-swizzled (.yxwz) on the GPU in zero extra cycles.
+void TranslateVertexBufferFlat32(const uint8_t* src, uint8_t* dst, size_t byte_count);
+uint32_t ComputeSwappedTexcoordMask(const DecodedVertexDecl& decl);
+
 // Translates a vertex stream according to DecodedVertexDecl (swaps BE16/BE32 fields, keeps D3DCOLOR).
 void TranslateVertexStreamBe(const uint8_t* src, uint8_t* dst, uint32_t vertex_count,
                              uint32_t stride, const DecodedVertexDecl& decl, uint32_t stream_idx);

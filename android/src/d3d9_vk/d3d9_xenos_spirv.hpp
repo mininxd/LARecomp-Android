@@ -157,6 +157,8 @@ struct DecodedAluInst {
 
 struct XenosTranslateResult {
   bool used_fallback = false;
+  bool simple_control_flow = true;
+  uint32_t spec_constants_mask = 0;
   uint32_t cf_count = 0;
   uint32_t alu_count = 0;
   uint32_t fetch_count = 0;
@@ -166,6 +168,25 @@ struct XenosTranslateResult {
   std::vector<uint32_t> spirv;
   std::string note;
 };
+
+// XenosRecomp-inspired specialization constant bits (SPIR-V SpecId 0).
+namespace xenos_spec {
+constexpr uint32_t kR11G11B10Normal = 1u << 0;
+constexpr uint32_t kAlphaTest = 1u << 1;
+constexpr uint32_t kSwappedTexcoords = 1u << 2;
+constexpr uint32_t kHalfPixelOffset = 1u << 3;
+constexpr uint32_t kReverseZ = 1u << 4;
+}  // namespace xenos_spec
+
+struct XenosTranslateOptions {
+  bool use_hw_cubemap = false;          // Emits TextureCube (Dim=Cube) instead of face math
+  bool emit_alpha_test_spec = false;    // Emits SpecId-0-guarded alpha-test OpKill in PS
+  bool emit_half_pixel_offset = false;  // Applies Xenos half-pixel offset via push constants in VS
+  uint32_t swapped_texcoord_mask = 0;   // Re-swizzles 16-bit TEXCOORD (.yxwz) after flat-32 swap
+};
+
+// Returns true when CF stream contains no loops, calls, or jumps (safe to flatten).
+bool IsSimpleControlFlow(const uint32_t* dwords, size_t dword_count);
 
 // Decodes a packed 48-bit (6-byte) Xenos control-flow instruction (pair inside 3 dwords).
 DecodedCfInst DecodeXenosCf(uint32_t w0, uint32_t w1_lo16);
@@ -182,6 +203,9 @@ constexpr uint32_t ResolveXenosSwizzle(uint32_t swizzle, uint32_t comp) {
 // Falls back cleanly to a valid passthrough Vulkan 1.1 shader if microcode is empty or unsupported.
 bool TranslateXenosToSpirv(const uint32_t* dwords, size_t dword_count, ShaderStage stage,
                            XenosTranslateResult& out);
+
+bool TranslateXenosToSpirvEx(const uint32_t* dwords, size_t dword_count, ShaderStage stage,
+                             const XenosTranslateOptions& opts, XenosTranslateResult& out);
 
 // Emits a minimal, spirv-val-clean passthrough shader matching descriptor_bindings layout.
 std::vector<uint32_t> BuildFallbackSpirv(ShaderStage stage, uint32_t interpolator_count = 1);

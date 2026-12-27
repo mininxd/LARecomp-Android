@@ -35,6 +35,7 @@ constexpr uint16_t kOpTypePointer = 32;
 constexpr uint16_t kOpTypeFunction = 33;
 constexpr uint16_t kOpConstant = 43;
 constexpr uint16_t kOpConstantComposite = 44;
+constexpr uint16_t kOpSpecConstant = 50;
 constexpr uint16_t kOpFunction = 54;
 constexpr uint16_t kOpFunctionEnd = 56;
 constexpr uint16_t kOpVariable = 59;
@@ -66,6 +67,8 @@ constexpr uint16_t kOpBranch = 249;
 constexpr uint16_t kOpBranchConditional = 250;
 constexpr uint16_t kOpKill = 252;
 constexpr uint16_t kOpReturn = 253;
+constexpr uint16_t kOpBitwiseAnd = 199;
+constexpr uint16_t kOpINotEqual = 171;
 constexpr uint16_t kOpSLessThan = 177;
 constexpr uint16_t kOpIAdd = 128;
 
@@ -101,12 +104,14 @@ constexpr uint32_t kStoragePushConstant = 9;
 constexpr uint32_t kDecBlock = 2;
 constexpr uint32_t kDecArrayStride = 6;
 constexpr uint32_t kDecBuiltIn = 11;
+constexpr uint32_t kDecSpecId = 1;
 constexpr uint32_t kDecLocation = 30;
 constexpr uint32_t kDecBinding = 33;
 constexpr uint32_t kDecDescriptorSet = 34;
 constexpr uint32_t kDecOffset = 35;
 constexpr uint32_t kBuiltInPosition = 0;
 constexpr uint32_t kDim2D = 1;
+constexpr uint32_t kDimCube = 3;
 constexpr uint32_t kImageFormatUnknown = 0;
 
 // Compact ordered SPIR-V 1.3 binary emitter matching SPIR-V logical layout rules.
@@ -190,6 +195,11 @@ class SpirvEmitter {
     Emit(types_, kOpTypeImage, {id, sampled_ty, kDim2D, 0, 0, 0, 1, kImageFormatUnknown});
     return id;
   }
+  uint32_t TypeImageCube(uint32_t sampled_ty) {
+    uint32_t id = AllocId();
+    Emit(types_, kOpTypeImage, {id, sampled_ty, kDimCube, 0, 0, 0, 1, kImageFormatUnknown});
+    return id;
+  }
   uint32_t TypeSampledImage(uint32_t img_ty) {
     uint32_t id = AllocId();
     Emit(types_, kOpTypeSampledImage, {id, img_ty});
@@ -208,6 +218,12 @@ class SpirvEmitter {
   uint32_t ConstU32(uint32_t ty_u32, uint32_t val) {
     uint32_t id = AllocId();
     Emit(types_, kOpConstant, {ty_u32, id, val});
+    return id;
+  }
+  uint32_t SpecConstU32(uint32_t ty_u32, uint32_t default_val, uint32_t spec_id) {
+    uint32_t id = AllocId();
+    Emit(types_, kOpSpecConstant, {ty_u32, id, default_val});
+    Decorate(id, kDecSpecId, {spec_id});
     return id;
   }
   uint32_t ConstF32(uint32_t ty_f32, float val) {
@@ -621,8 +637,33 @@ std::vector<uint32_t> BuildFallbackSpirv(ShaderStage stage, uint32_t interpolato
   return spv.Finalize();
 }
 
+bool IsSimpleControlFlow(const uint32_t* dwords, size_t dword_count) {
+  if (!dwords || dword_count < 3u) return true;
+  const size_t max_pairs = std::min<size_t>(dword_count / 3u, 64u);
+  for (size_t pair = 0; pair < max_pairs; ++pair) {
+    const size_t base = pair * 3u;
+    const DecodedCfInst cf0 = DecodeXenosCf(dwords[base], dwords[base + 1] & 0xFFFFu);
+    const DecodedCfInst cf1 = DecodeXenosCf((dwords[base + 1] >> 16) | (dwords[base + 2] << 16),
+                                            (dwords[base + 2] >> 16) & 0xFFFFu);
+    for (const auto& cf : {cf0, cf1}) {
+      if (cf.opcode == XenosCfOpcode::kLoopStart || cf.opcode == XenosCfOpcode::kLoopEnd ||
+          cf.opcode == XenosCfOpcode::kCondCall || cf.opcode == XenosCfOpcode::kCondJmp ||
+          cf.opcode == XenosCfOpcode::kReturn) {
+        return false;
+      }
+      if (cf.end_of_shader) return true;
+    }
+  }
+  return true;
+}
+
 bool TranslateXenosToSpirv(const uint32_t* dwords, size_t dword_count, ShaderStage stage,
                            XenosTranslateResult& out) {
+  return TranslateXenosToSpirvEx(dwords, dword_count, stage, XenosTranslateOptions{}, out);
+}
+
+bool TranslateXenosToSpirvEx(const uint32_t* dwords, size_t dword_count, ShaderStage stage,
+                             const XenosTranslateOptions& opts, XenosTranslateResult& out) {
   out = {};
   if (!dwords || dword_count < 3u) {
     out.used_fallback = true;
@@ -631,6 +672,7 @@ bool TranslateXenosToSpirv(const uint32_t* dwords, size_t dword_count, ShaderSta
     return true;
   }
 
+  out.simple_control_flow = IsSimpleControlFlow(dwords, dword_count);
   const ShaderScanSummary scan = ScanMicrocode(dwords, dword_count, stage, out);
   if (scan.alu_ops.empty()) {
     out.used_fallback = true;
@@ -687,22 +729,49 @@ bool TranslateXenosToSpirv(const uint32_t* dwords, size_t dword_count, ShaderSta
   spv.MemberDecorate(push_struct, 3, kDecOffset, {12});
   const uint32_t ptr_push = spv.TypePointer(kStoragePushConstant, push_struct);
   const uint32_t push_var = spv.GlobalVar(ptr_push, kStoragePushConstant);
-  (void)push_var;
+  const uint32_t ptr_push_f32 = spv.TypePointer(kStoragePushConstant, f32_ty);
+
+  // XenosRecomp-style specialization constant (SpecId 0) for optional alpha-test / normal unpack.
+  uint32_t spec_flags_id = 0;
+  if (opts.emit_alpha_test_spec) {
+    spec_flags_id = spv.SpecConstU32(u32_ty, 0u, 0u);
+    out.spec_constants_mask |= xenos_spec::kAlphaTest;
+  }
+  if (opts.swapped_texcoord_mask != 0u) {
+    out.spec_constants_mask |= xenos_spec::kSwappedTexcoords;
+  }
+  if (opts.emit_half_pixel_offset) {
+    out.spec_constants_mask |= xenos_spec::kHalfPixelOffset;
+  }
 
   // Declare combined image samplers only for texture slots actually referenced (binding 2..17).
   std::array<uint32_t, 16> sampler_vars{};
   uint32_t sampled_img_ty = 0;
   uint32_t ptr_sampler = 0;
-  if (stage == ShaderStage::kPixel && scan.tex_mask != 0) {
-    const uint32_t img_ty = spv.TypeImage2D(f32_ty);
-    sampled_img_ty = spv.TypeSampledImage(img_ty);
-    ptr_sampler = spv.TypePointer(kStorageUniformConstant, sampled_img_ty);
-    for (uint32_t i = 0; i < 16; ++i) {
-      if ((scan.tex_mask & (1u << i)) == 0u) continue;
-      const uint32_t sv = spv.GlobalVar(ptr_sampler, kStorageUniformConstant);
-      spv.Decorate(sv, kDecDescriptorSet, {0});
-      spv.Decorate(sv, kDecBinding, {2u + i});
-      sampler_vars[i] = sv;
+  uint32_t cube_img_ty = 0;
+  uint32_t cube_sampled_ty = 0;
+  uint32_t cube_sampler_var = 0;
+  if (stage == ShaderStage::kPixel && (scan.tex_mask != 0 || opts.use_hw_cubemap)) {
+    if (opts.use_hw_cubemap) {
+      cube_img_ty = spv.TypeImageCube(f32_ty);
+      cube_sampled_ty = spv.TypeSampledImage(cube_img_ty);
+      const uint32_t ptr_cube = spv.TypePointer(kStorageUniformConstant, cube_sampled_ty);
+      cube_sampler_var = spv.GlobalVar(ptr_cube, kStorageUniformConstant);
+      spv.Decorate(cube_sampler_var, kDecDescriptorSet, {0});
+      spv.Decorate(cube_sampler_var, kDecBinding, {17u});
+    }
+    if (scan.tex_mask != 0) {
+      const uint32_t img_ty = spv.TypeImage2D(f32_ty);
+      sampled_img_ty = spv.TypeSampledImage(img_ty);
+      ptr_sampler = spv.TypePointer(kStorageUniformConstant, sampled_img_ty);
+      for (uint32_t i = 0; i < 16; ++i) {
+        if ((scan.tex_mask & (1u << i)) == 0u) continue;
+        if (opts.use_hw_cubemap && i == 15u) continue;
+        const uint32_t sv = spv.GlobalVar(ptr_sampler, kStorageUniformConstant);
+        spv.Decorate(sv, kDecDescriptorSet, {0});
+        spv.Decorate(sv, kDecBinding, {2u + i});
+        sampler_vars[i] = sv;
+      }
     }
   }
 
@@ -1048,17 +1117,56 @@ bool TranslateXenosToSpirv(const uint32_t* dwords, size_t dword_count, ShaderSta
   if (stage == ShaderStage::kVertex) {
     if (!wrote_pos) exported_pos = spv.Load(vec4_ty, gprs[0]);
     if (!wrote_col) exported_col = spv.Load(vec4_ty, gprs[0]);
+    // XenosRecomp: flat 32-bit NEON vertex swap leaves 16-bit TEXCOORD pairs as YXWZ; fix in VS.
+    if (opts.swapped_texcoord_mask != 0u) {
+      exported_col = spv.Op(kOpVectorShuffle, vec4_ty,
+                            {exported_col, exported_col, 1u, 0u, 3u, 2u});
+    }
+    // XenosRecomp: half-pixel offset using DrawPushConstants.viewport_scale_{x,y}.
+    if (opts.emit_half_pixel_offset) {
+      const uint32_t c_2 = spv.ConstU32(u32_ty, 2u);
+      const uint32_t c_3 = spv.ConstU32(u32_ty, 3u);
+      const uint32_t hpx = spv.Load(f32_ty, spv.AccessChain(ptr_push_f32, push_var, {c_2}));
+      const uint32_t hpy = spv.Load(f32_ty, spv.AccessChain(ptr_push_f32, push_var, {c_3}));
+      const uint32_t ow = spv.Op(kOpCompositeExtract, f32_ty, {exported_pos, 3u});
+      const uint32_t ox = spv.Op(kOpCompositeExtract, f32_ty, {exported_pos, 0u});
+      const uint32_t oy = spv.Op(kOpCompositeExtract, f32_ty, {exported_pos, 1u});
+      const uint32_t oz = spv.Op(kOpCompositeExtract, f32_ty, {exported_pos, 2u});
+      const uint32_t nx = spv.Op(kOpFAdd, f32_ty, {ox, spv.Op(kOpFMul, f32_ty, {hpx, ow})});
+      const uint32_t ny = spv.Op(kOpFAdd, f32_ty, {oy, spv.Op(kOpFMul, f32_ty, {hpy, ow})});
+      exported_pos = spv.Op(kOpCompositeConstruct, vec4_ty, {nx, ny, oz, ow});
+    }
     spv.Store(out_pos, exported_pos);
     spv.Store(out_col, exported_col);
   } else {
-    if (scan.loop_cf_count > 0) {
+    if (scan.loop_cf_count > 0 && !out.simple_control_flow) {
       const uint32_t ptr_fn_i32 = spv.TypePointer(kStorageFunction, i32_ty);
       const uint32_t i_0 = spv.ConstU32(i32_ty, 0);
       const uint32_t i_1 = spv.ConstU32(i32_ty, 1);
       spv.EmitBoundedLoop(i32_ty, bool_ty, ptr_fn_i32, i_0, i_1, i_1, gprs[0], vec4_ty,
                           vec4_zero);
     }
+    if (opts.use_hw_cubemap && cube_sampler_var != 0) {
+      // XenosRecomp CubeMapData: sample hardware TextureCube directly (seamless across faces!).
+      const uint32_t cube_dir = spv.Op(kOpVectorShuffle, vec3_ty, {in0_val, in0_val, 0u, 1u, 2u});
+      const uint32_t cube_samp = spv.Load(cube_sampled_ty, cube_sampler_var);
+      const uint32_t env = spv.Op(kOpImageSampleImplicitLod, vec4_ty, {cube_samp, cube_dir});
+      exported_col = spv.Op(kOpFMul, vec4_ty, {exported_col, env});
+      wrote_col = true;
+    }
     if (!wrote_col) exported_col = spv.Load(vec4_ty, gprs[0]);
+    if (opts.emit_alpha_test_spec && spec_flags_id != 0) {
+      const uint32_t bit = spv.ConstU32(u32_ty, xenos_spec::kAlphaTest);
+      const uint32_t masked = spv.Op(kOpBitwiseAnd, u32_ty, {spec_flags_id, bit});
+      const uint32_t enabled = spv.Op(kOpINotEqual, bool_ty, {masked, c_0});
+      const uint32_t alpha = spv.Op(kOpCompositeExtract, f32_ty, {exported_col, 3u});
+      const uint32_t f_thresh = spv.ConstF32(f32_ty, 0.5f);
+      const uint32_t alpha_fail = spv.Op(kOpFOrdGreaterThan, bool_ty, {f_thresh, alpha});
+      // Nested kill only if spec constant enables alpha test AND alpha < threshold.
+      const uint32_t kill_and_enabled = spv.Op(kOpSelect, bool_ty, {enabled, alpha_fail,
+                                               spv.Op(kOpINotEqual, bool_ty, {c_0, c_0})});
+      spv.EmitKillIf(kill_and_enabled);
+    }
     spv.Store(out_col, exported_col);
   }
   spv.EndMain();

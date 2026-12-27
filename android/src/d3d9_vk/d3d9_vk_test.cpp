@@ -20,12 +20,14 @@
 #include "d3d9_image_pool.hpp"
 #include "d3d9_intercept_table.hpp"
 #include "d3d9_live_hooks.hpp"
+#include "d3d9_log_detector.hpp"
 #include "d3d9_mip_cube.hpp"
 #include "d3d9_pipeline_persist.hpp"
 #include "d3d9_presenter.hpp"
 #include "d3d9_prim_expand.hpp"
 #include "d3d9_runtime_bridge.hpp"
 #include "d3d9_shader_cache.hpp"
+#include "d3d9_shader_container.hpp"
 #include "d3d9_state.hpp"
 #include "d3d9_texture.hpp"
 #include "d3d9_types.hpp"
@@ -707,10 +709,91 @@ int main() {
   assert(live_line.find("[D3D9_VK] mode=shadow") == 0);
   live_hooks::SetShadowEnabled(false);
 
-  std::cout << "d3d9_vk_test PASSED: all 28 suites green!"
+  // 29. Verify Xbox 360 ShaderContainer (0x102A1100) parser & buffer scanner.
+  std::vector<uint8_t> sc_buf(16 + 128, 0);  // 16B leading padding + 128B container
+  constexpr uint32_t kSc = 16;
+  write_be32(sc_buf, kSc + 0x00, 0x102A1101u);  // VS container
+  write_be32(sc_buf, kSc + 0x04, 96u);          // virtualSize
+  write_be32(sc_buf, kSc + 0x08, 32u);          // physicalSize (total=128)
+  write_be32(sc_buf, kSc + 0x18, 36u);          // shaderOffset
+  write_be32(sc_buf, kSc + 36 + 0x00, 0u);      // physicalOffset
+  write_be32(sc_buf, kSc + 36 + 0x04, 24u);     // microcode bytes
+  const auto hits = ScanBufferForShaderContainers(sc_buf.data(), sc_buf.size());
+  assert(hits.size() == 1 && hits[0] == kSc);
+  const ParsedShaderContainer parsed =
+      ParseShaderContainerBe(sc_buf.data() + kSc, sc_buf.size() - kSc);
+  assert(parsed.valid && parsed.stage == ShaderStage::kVertex);
+  assert(parsed.total_size == 128 && parsed.microcode_offset == 96 && parsed.microcode_bytes == 24);
+
+  // 30. Verify XenosRecomp flat-32 NEON vertex swap + ComputeSwappedTexcoordMask.
+  const uint8_t flat_in[8] = {0x11, 0x22, 0x33, 0x44, 0xAA, 0xBB, 0xCC, 0xDD};
+  uint8_t flat_out[8]{};
+  TranslateVertexBufferFlat32(flat_in, flat_out, 8);
+  assert(flat_out[0] == 0x44 && flat_out[3] == 0x11 && flat_out[4] == 0xDD && flat_out[7] == 0xAA);
+  assert((ComputeSwappedTexcoordMask(*decl) & 1u) != 0u);  // decl elem 2 is FLOAT16_2 TEXCOORD0
+
+  // 31. Verify IsSimpleControlFlow classifier (flat vs looped).
+  assert(IsSimpleControlFlow(xenos_vs.data(), xenos_vs.size()));
+  assert(!IsSimpleControlFlow(xenos_loop.data(), xenos_loop.size()));
+
+  // 32. Verify XenosRecomp VS (g_SwappedTexcoords .yxwz + g_HalfPixelOffset).
+  XenosTranslateOptions vs_opts{};
+  vs_opts.emit_half_pixel_offset = true;
+  vs_opts.swapped_texcoord_mask = 1u;
+  XenosTranslateResult xr_vs{};
+  assert(TranslateXenosToSpirvEx(xenos_vs.data(), xenos_vs.size(), ShaderStage::kVertex, vs_opts,
+                                 xr_vs));
+  assert(xr_vs.simple_control_flow &&
+         (xr_vs.spec_constants_mask & (xenos_spec::kHalfPixelOffset | xenos_spec::kSwappedTexcoords)));
+  assert(ValidateSpirvBinary(xr_vs.spirv.data(), xr_vs.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_vs.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(xr_vs.spirv.data()),
+            static_cast<std::streamsize>(xr_vs.spirv.size() * 4));
+  }
+
+  // 33. Verify XenosRecomp PS (hardware TextureCube + SpecId-0 alpha-test OpKill).
+  XenosTranslateOptions ps_opts{};
+  ps_opts.use_hw_cubemap = true;
+  ps_opts.emit_alpha_test_spec = true;
+  XenosTranslateResult xr_ps{};
+  assert(TranslateXenosToSpirvEx(xenos_ps.data(), xenos_ps.size(), ShaderStage::kPixel, ps_opts,
+                                 xr_ps));
+  assert((xr_ps.spec_constants_mask & xenos_spec::kAlphaTest) != 0);
+  assert(ValidateSpirvBinary(xr_ps.spirv.data(), xr_ps.spirv.size()).valid);
+  {
+    std::ofstream f("/tmp/mcla_test_xr_ps.spv", std::ios::binary | std::ios::trunc);
+    f.write(reinterpret_cast<const char*>(xr_ps.spirv.data()),
+            static_cast<std::streamsize>(xr_ps.spirv.size() * 4));
+  }
+
+  // 34. Verify d3d9_log_detector flags exact real anomalies from 11:32 driver_log / app_logs.
+  LogDetectorReport log_rep{};
+  InspectLogLine(
+      "[   84.050] [DIAG] Placeholder skipped draw (compiling async #16): vs=CFF7F7E1343C3C9E ps=E3F5830D1E60ED9C",
+      log_rep);
+  InspectLogLine(
+      "[   87.804] [TEXTURES] cleared 1 stale slot(s) for destroyed texture stream/va_semitruck_00_cab_maxdamage (0xbcce9430)",
+      log_rep);
+  InspectLogLine(
+      "[    6.378] VulkanTextureCache: Format k_DXT1 (unsigned) is supported via a fallback format (using the Vulkan format 37 instead of the preferred 133)",
+      log_rep);
+  InspectLogLine(
+      "[   88.816] [INFO ] [RUNTIME] present=5.83 FPS p50=170.76ms p95=182.13ms (12 samples) | game=6.0 FPS p95=244.1ms (10 samples) | res=20% target=20 path=scaled msaa=1 scene=256x144 output=1280x720 cpu=34% gpu_queue_avg=45.7ms gpu_queue=5262521 us/101 submissions | pipeline_wait=49109 us/9 | submission_handoff=5840 us/1 | fence_wait=204625 us/1 | submits=102/106982 us | draw_cpu=2968096 us draws=55470/52575 culled=1536 desc_hits=82869 rp=4547 occ_q=32 dontcare=0 area_saved=84.1% | resolves=930 clears=336 pskip=92 shm=46480/3648 KB hot_pages=65 | idx_bind=34991 skip=860 | samp_use=60102 reuse=27429 | stages(1/16)=pre:50 samp:2 texrt:32 pipe:2 state:2 bind:5 sync:5 rec:0 post:3",
+      log_rep);
+  assert(log_rep.total_placeholder_skips == 1);
+  assert(log_rep.total_vehicle_tex_clears == 1);
+  assert(log_rep.total_bcn_fallbacks == 1);
+  assert(log_rep.total_pacing_stalls == 1);
+  assert(log_rep.findings.size() >= 5);
+  assert(FormatAnomalyFinding(log_rep.findings[0]).find("[DIAG_WATCHDOG]") == 0);
+
+  std::cout << "d3d9_vk_test PASSED: all 34 suites green!"
             << " ui_batch=1000->" << ui_plan.batch_stats.output_draws
             << " uber_0x1b83=" << uber_tr.spirv.size() << "w"
-            << " edram_tiles=" << hdr_tiles
-            << " xenos_loop=" << loop_tr.spirv.size() << "w\n";
+            << " xr_vs=" << xr_vs.spirv.size() << "w"
+            << " xr_ps=" << xr_ps.spirv.size() << "w"
+            << " sc_hits=" << hits.size()
+            << " diag_findings=" << log_rep.findings.size() << "\n";
   return 0;
 }

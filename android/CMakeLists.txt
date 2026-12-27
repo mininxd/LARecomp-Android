@@ -44,6 +44,7 @@ set(MCLA_SOURCES
     src/job_workers.cpp
     src/freed_textures.cpp
     src/object_diagnostics.cpp
+    src/mcla_diag_watchdog.cpp
 )
 
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
@@ -76,6 +77,7 @@ set(MCLA_D3D9_VK_SOURCES
     src/d3d9_vk/d3d9_presenter.cpp
     src/d3d9_vk/d3d9_descriptors.cpp
     src/d3d9_vk/d3d9_shader_cache.cpp
+    src/d3d9_vk/d3d9_shader_container.cpp
     src/d3d9_vk/d3d9_xenos_spirv.cpp
     src/d3d9_vk/d3d9_frame_graph.cpp
     src/d3d9_vk/d3d9_intercept_table.cpp
@@ -86,10 +88,12 @@ set(MCLA_D3D9_VK_SOURCES
     src/d3d9_vk/d3d9_runtime_bridge.cpp
     src/d3d9_vk/d3d9_live_hooks.cpp
     src/d3d9_vk/d3d9_guest_adapter.cpp
+    src/d3d9_vk/d3d9_log_detector.cpp
 )
 add_library(mcla_d3d9_vk STATIC ${MCLA_D3D9_VK_SOURCES})
 target_include_directories(mcla_d3d9_vk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d9_vk)
-target_compile_definitions(mcla_d3d9_vk PUBLIC D3D9_VK_HAS_VULKAN VK_NO_PROTOTYPES)
+target_compile_definitions(mcla_d3d9_vk PRIVATE D3D9_VK_HAS_VULKAN VK_NO_PROTOTYPES)
 if(ANDROID)
     target_compile_options(mcla_d3d9_vk PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(mcla PRIVATE mcla_d3d9_vk)
 endif()
