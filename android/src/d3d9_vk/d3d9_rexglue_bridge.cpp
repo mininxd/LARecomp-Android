@@ -31,11 +31,16 @@ std::atomic<uint64_t> g_last_ps_hash{0};
 std::atomic<uint32_t> g_last_width{0};
 std::atomic<uint32_t> g_last_height{0};
 std::atomic<uint32_t> g_last_msaa{1};
+std::atomic<PresentObserverFn> g_present_observer{nullptr};
 
 std::mutex g_shader_cache_mu;
 ShaderDiskCache g_live_shader_cache;
 
 }  // namespace
+
+void SetRexGluePresentObserver(PresentObserverFn fn) {
+  g_present_observer.store(fn, std::memory_order_release);
+}
 
 RexGlueBridgeSnapshot GetRexGlueBridgeSnapshot() {
   RexGlueBridgeSnapshot s{};
@@ -161,6 +166,9 @@ void MclaD3D9Vk_RexGlueOnResolve(uint32_t /*dest_guest_addr*/, uint32_t /*width*
 
 void MclaD3D9Vk_RexGlueOnPresent() {
   const uint64_t p = mcla::d3d9_vk::g_presents.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  if (auto obs = mcla::d3d9_vk::g_present_observer.load(std::memory_order_acquire)) {
+    obs();
+  }
 #if defined(__ANDROID__)
   if ((p % 300u) == 0u) {
     const std::string msg = mcla::d3d9_vk::FormatRexGlueBridgeSummary();

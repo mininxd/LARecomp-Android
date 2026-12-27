@@ -16,35 +16,66 @@ index 7fe5bda..31b2ebf 100644
  
    if (texture_became_outdated_.exchange(false, std::memory_order_acquire)) {
 diff --git a/src/graphics/temporal_aa.cpp b/src/graphics/temporal_aa.cpp
-index ffbdeb7..879ba58 100644
+index ffbdeb7..62c63a2 100644
 --- a/src/graphics/temporal_aa.cpp
 +++ b/src/graphics/temporal_aa.cpp
-@@ -30,6 +30,12 @@
+@@ -30,6 +30,43 @@
  #include <rex/graphics/pipeline/shader/shader.h>
  #include <rex/graphics/xenos.h>
  #include <rex/logging.h>
 +#include <rex/platform.h>
 +
 +#if REX_PLATFORM_ANDROID
-+extern "C" __attribute__((weak)) int MclaD3D9Vk_RexGlueShouldForceScaleOnly(
-+    uint32_t target_percent, uint32_t msaa_samples, uint32_t surface_pitch);
++#include <atomic>
++
++namespace rex::graphics::d3d9vk {
++using ScaleOnlyFn = int (*)(uint32_t target_percent, uint32_t msaa_samples,
++                            uint32_t surface_pitch);
++using ShaderTranslatedFn = void (*)(uint64_t shader_hash, uint8_t is_pixel,
++                                    const uint32_t* spirv_words, uint32_t word_count);
++using OnDrawFn = void (*)(uint64_t vs_hash, uint64_t ps_hash, uint32_t rt0_fmt,
++                          uint32_t depth_fmt, uint32_t width, uint32_t height,
++                          uint32_t msaa_samples, uint32_t prim_type,
++                          uint32_t vert_count, uint32_t used_tex_mask);
++using OnResolveFn = void (*)(uint32_t dest_guest_addr, uint32_t width, uint32_t height);
++using OnPresentFn = void (*)();
++
++std::atomic<ScaleOnlyFn> g_scale_only{nullptr};
++std::atomic<ShaderTranslatedFn> g_shader_translated{nullptr};
++std::atomic<OnDrawFn> g_on_draw{nullptr};
++std::atomic<OnResolveFn> g_on_resolve{nullptr};
++std::atomic<OnPresentFn> g_on_present{nullptr};
++}  // namespace rex::graphics::d3d9vk
++
++extern "C" __attribute__((visibility("default"))) void RexGlue_SetD3D9VkCallbacks(
++    rex::graphics::d3d9vk::ScaleOnlyFn should_force_scale_only,
++    rex::graphics::d3d9vk::ShaderTranslatedFn on_shader_translated,
++    rex::graphics::d3d9vk::OnDrawFn on_draw,
++    rex::graphics::d3d9vk::OnResolveFn on_resolve,
++    rex::graphics::d3d9vk::OnPresentFn on_present) {
++  rex::graphics::d3d9vk::g_scale_only.store(should_force_scale_only, std::memory_order_release);
++  rex::graphics::d3d9vk::g_shader_translated.store(on_shader_translated, std::memory_order_release);
++  rex::graphics::d3d9vk::g_on_draw.store(on_draw, std::memory_order_release);
++  rex::graphics::d3d9vk::g_on_resolve.store(on_resolve, std::memory_order_release);
++  rex::graphics::d3d9vk::g_on_present.store(on_present, std::memory_order_release);
++}
 +#endif
  
  REXCVAR_DEFINE_STRING(temporal_aa, "off", "GPU",
                        "Temporal anti-aliasing (rexglue-temporal-aa.patch):\n"
-@@ -373,7 +379,18 @@ void CommandProcessor::TaaUpscaleDecide() {
+@@ -373,7 +410,18 @@ void CommandProcessor::TaaUpscaleDecide() {
    auto surface = regs.Get<reg::RB_SURFACE_INFO>();
    uint32_t scale_x = 1, scale_y = 1;
    HdrDrawResolutionScale(scale_x, scale_y);
 -  if (taa_frame_.scale_only && surface.msaa_samples == xenos::MsaaSamples::k1X &&
 +  bool allow_scale_only_msaa = false;
 +#if REX_PLATFORM_ANDROID
-+  if (taa_frame_.scale_only && surface.msaa_samples != xenos::MsaaSamples::k1X &&
-+      MclaD3D9Vk_RexGlueShouldForceScaleOnly) {
-+    const uint32_t target_pct = uint32_t(std::clamp(REXCVAR_GET(scene_resolution_percent), 20, 100));
-+    allow_scale_only_msaa = MclaD3D9Vk_RexGlueShouldForceScaleOnly(
-+                                target_pct, 1u << uint32_t(surface.msaa_samples),
-+                                uint32_t(surface.surface_pitch)) != 0;
++  if (taa_frame_.scale_only && surface.msaa_samples != xenos::MsaaSamples::k1X) {
++    if (auto cb = rex::graphics::d3d9vk::g_scale_only.load(std::memory_order_acquire)) {
++      const uint32_t target_pct = uint32_t(std::clamp(REXCVAR_GET(scene_resolution_percent), 20, 100));
++      allow_scale_only_msaa =
++          cb(target_pct, 1u << uint32_t(surface.msaa_samples), uint32_t(surface.surface_pitch)) != 0;
++    }
 +  }
 +#endif
 +  if (taa_frame_.scale_only &&
@@ -53,79 +84,101 @@ index ffbdeb7..879ba58 100644
      const uint32_t pitch_px = surface.surface_pitch * scale_x;
      if (pitch_px >= 640 &&
 diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
-index 42523c3..32a9c39 100644
+index 42523c3..75e121b 100644
 --- a/src/graphics/vulkan/command_processor.cpp
 +++ b/src/graphics/vulkan/command_processor.cpp
-@@ -183,6 +183,14 @@ std::atomic<uint64_t> g_index_bind_skip_count{0};
+@@ -183,6 +183,20 @@ std::atomic<uint64_t> g_index_bind_skip_count{0};
  std::atomic<uint64_t> g_sampler_use_count{0};
  std::atomic<uint64_t> g_sampler_reuse_count{0};
  std::atomic<uint64_t> g_resolve_count{0};
 +
 +#if REX_PLATFORM_ANDROID
-+extern "C" __attribute__((weak)) void MclaD3D9Vk_RexGlueOnDraw(
-+    uint64_t vs_hash, uint64_t ps_hash, uint32_t rt0_fmt, uint32_t depth_fmt,
-+    uint32_t width, uint32_t height, uint32_t msaa_samples, uint32_t prim_type,
-+    uint32_t vert_count, uint32_t used_tex_mask);
-+extern "C" __attribute__((weak)) void MclaD3D9Vk_RexGlueOnPresent();
++namespace rex::graphics::d3d9vk {
++using OnDrawFn = void (*)(uint64_t vs_hash, uint64_t ps_hash, uint32_t rt0_fmt,
++                          uint32_t depth_fmt, uint32_t width, uint32_t height,
++                          uint32_t msaa_samples, uint32_t prim_type,
++                          uint32_t vert_count, uint32_t used_tex_mask);
++using OnResolveFn = void (*)(uint32_t dest_guest_addr, uint32_t width, uint32_t height);
++using OnPresentFn = void (*)();
++extern std::atomic<OnDrawFn> g_on_draw;
++extern std::atomic<OnResolveFn> g_on_resolve;
++extern std::atomic<OnPresentFn> g_on_present;
++}  // namespace rex::graphics::d3d9vk
 +#endif
  std::atomic<uint64_t> g_clear_rect_count{0};
  std::atomic<uint64_t> g_placeholder_skip_count{0};
  std::atomic<uint64_t> g_gpu_time_ns{0};
-@@ -3631,6 +3639,11 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
+@@ -3631,6 +3645,11 @@ void VulkanCommandProcessor::IssueSwap(uint32_t frontbuffer_ptr, uint32_t frontb
            }
          }
  
 +#if REX_PLATFORM_ANDROID
-+        if (MclaD3D9Vk_RexGlueOnPresent) {
-+          MclaD3D9Vk_RexGlueOnPresent();
++        if (auto cb = rex::graphics::d3d9vk::g_on_present.load(std::memory_order_acquire)) {
++          cb();
 +        }
 +#endif
          // TODO(Triang3l): FXAA can result in more than 8 bits of precision.
          context.SetIs8bpc(!use_pwl_gamma_ramp && !use_fxaa);
  
-@@ -5689,6 +5702,16 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
+@@ -5689,6 +5708,15 @@ bool VulkanCommandProcessor::IssueDraw(xenos::PrimitiveType prim_type, uint32_t
      st.height = fb_extent.height;
      ++st.draws;
      st.verts += primitive_processing_result.host_draw_vertex_count;
 +#if REX_PLATFORM_ANDROID
-+    if (MclaD3D9Vk_RexGlueOnDraw) {
++    if (auto cb = rex::graphics::d3d9vk::g_on_draw.load(std::memory_order_acquire)) {
 +      const auto rs_info = regs.Get<reg::RB_SURFACE_INFO>();
-+      MclaD3D9Vk_RexGlueOnDraw(
-+          vs_hash, ps_hash, uint32_t(color0_info.color_format),
-+          uint32_t(depth_info.depth_format), fb_extent.width, fb_extent.height,
-+          1u << uint32_t(rs_info.msaa_samples), uint32_t(prim_type),
-+          primitive_processing_result.host_draw_vertex_count, used_texture_mask);
++      cb(vs_hash, ps_hash, uint32_t(color0_info.color_format),
++         uint32_t(depth_info.depth_format), fb_extent.width, fb_extent.height,
++         1u << uint32_t(rs_info.msaa_samples), uint32_t(prim_type),
++         primitive_processing_result.host_draw_vertex_count, used_texture_mask);
 +    }
 +#endif
  
      if (diag_logged_shader_sigs_.size() < 4096) {
        const uint32_t blend0 = regs[reg::RB_BLENDCONTROL::rt_register_indices[0]] & 0x1FFF1FFF;
+@@ -6418,6 +6446,11 @@ bool VulkanCommandProcessor::IssueCopy() {
+     return false;
+   }
+   g_resolve_count.fetch_add(1, std::memory_order_relaxed);
++#if REX_PLATFORM_ANDROID
++  if (auto cb = rex::graphics::d3d9vk::g_on_resolve.load(std::memory_order_acquire)) {
++    cb(0u, 0u, 0u);
++  }
++#endif
+ 
+   ReadbackResolveMode readback_mode = GetReadbackResolveMode(REXCVAR_GET(vulkan_readback_resolve));
+   if (readback_mode == ReadbackResolveMode::kDisabled && !IsResolveReadbackSelective() &&
 diff --git a/src/graphics/vulkan/shader.cpp b/src/graphics/vulkan/shader.cpp
-index 3b274c6..4f472e0 100644
+index 3b274c6..93504ed 100644
 --- a/src/graphics/vulkan/shader.cpp
 +++ b/src/graphics/vulkan/shader.cpp
-@@ -22,6 +22,11 @@
+@@ -22,6 +22,16 @@
  
  #include "spirv_mobile_opt.h"
  
 +#if REX_PLATFORM_ANDROID
-+extern "C" __attribute__((weak)) void MclaD3D9Vk_RexGlueOnShaderTranslated(
-+    uint64_t shader_hash, uint8_t is_pixel, const uint32_t* spirv_words, uint32_t word_count);
++#include <atomic>
++
++namespace rex::graphics::d3d9vk {
++using ShaderTranslatedFn = void (*)(uint64_t shader_hash, uint8_t is_pixel,
++                                    const uint32_t* spirv_words, uint32_t word_count);
++extern std::atomic<ShaderTranslatedFn> g_shader_translated;
++}  // namespace rex::graphics::d3d9vk
 +#endif
 +
  REXCVAR_DEFINE_BOOL(vulkan_mobile_spirv_opt, true, "GPU/Vulkan",
                      "Run lossless SPIR-V store/load forwarding on Android shader modules");
  REXCVAR_DEFINE_BOOL(
-@@ -71,6 +76,13 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
+@@ -71,6 +81,13 @@ VkShaderModule VulkanShader::VulkanTranslation::GetOrCreateShaderModule() {
      shader_module_create_info.codeSize = optimized_words.size() * sizeof(uint32_t);
      shader_module_create_info.pCode = optimized_words.data();
    }
-+  if (MclaD3D9Vk_RexGlueOnShaderTranslated && shader_module_create_info.pCode &&
-+      shader_module_create_info.codeSize >= 20) {
-+    MclaD3D9Vk_RexGlueOnShaderTranslated(
-+        shader().ucode_data_hash(), shader().type() == xenos::ShaderType::kPixel ? 1u : 0u,
-+        shader_module_create_info.pCode,
-+        uint32_t(shader_module_create_info.codeSize / sizeof(uint32_t)));
++  if (shader_module_create_info.pCode && shader_module_create_info.codeSize >= 20) {
++    if (auto cb = rex::graphics::d3d9vk::g_shader_translated.load(std::memory_order_acquire)) {
++      cb(shader().ucode_data_hash(), shader().type() == xenos::ShaderType::kPixel ? 1u : 0u,
++         shader_module_create_info.pCode,
++         uint32_t(shader_module_create_info.codeSize / sizeof(uint32_t)));
++    }
 +  }
  #endif
    if (vulkan_device->functions().vkCreateShaderModule(vulkan_device->device(),

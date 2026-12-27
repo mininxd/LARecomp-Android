@@ -1,0 +1,100 @@
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 836769d..0a76ce8 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -5210,6 +5210,9 @@ VkShaderModule VulkanRenderTargetCache::GetTransferShader(TransferShaderKey key)
+ }
+ 
+ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipelineKey key) {
++  // loadOp is not part of Vulkan render pass compatibility (spec 8.2), so normalize it to 0
++  // to avoid compiling duplicate transfer pipelines for LOAD_OP_DONT_CARE vs LOAD_OP_LOAD.
++  key.render_pass_key.load_op_dont_care = 0;
+   auto pipeline_it = transfer_pipelines_.find(key);
+   if (pipeline_it != transfer_pipelines_.end()) {
+     return pipeline_it->second[0] != VK_NULL_HANDLE ? pipeline_it->second.data() : nullptr;
+@@ -5772,7 +5775,74 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+             int64_t(dest_host_width) &&
+         int64_t(resolve_clear_rect.rect.offset.y) + int64_t(resolve_clear_rect.rect.extent.height) >=
+             int64_t(dest_host_height);
+-    if (clear_only_full_rt) {
++    // TBDR optimization: if transfer rectangles (plus any resolve clear that runs in the same
++    // render pass) fully cover the destination host render target, skip loading stale tile memory.
++    bool transfer_full_rt_overwrite = false;
++    if (!current_transfers.empty() && dest_host_width > 0 && dest_host_height > 0) {
++      const uint32_t cov_pitch_tiles = dest_rt_key.GetPitchTiles();
++      const bool cov_is_64bpp = dest_rt_key.Is64bpp();
++      const uint32_t cov_scale_x = draw_resolution_scale_x();
++      const uint32_t cov_scale_y = draw_resolution_scale_y();
++      std::pair<int64_t, int64_t> full_width_spans[32];
++      uint32_t span_count = 0;
++      auto record_full_width_rect = [&](int64_t x0, int64_t y0, int64_t x1, int64_t y1) {
++        if (x0 <= 0 && x1 >= int64_t(dest_host_width) && y1 > y0) {
++          if (y0 <= 0 && y1 >= int64_t(dest_host_height)) {
++            transfer_full_rt_overwrite = true;
++            return;
++          }
++          if (span_count < 32) {
++            full_width_spans[span_count++] = {std::max<int64_t>(0, y0),
++                                              std::min<int64_t>(dest_host_height, y1)};
++          }
++        }
++      };
++      if (resolve_clear_needed) {
++        record_full_width_rect(
++            int64_t(resolve_clear_rect.rect.offset.x), int64_t(resolve_clear_rect.rect.offset.y),
++            int64_t(resolve_clear_rect.rect.offset.x) +
++                int64_t(resolve_clear_rect.rect.extent.width),
++            int64_t(resolve_clear_rect.rect.offset.y) +
++                int64_t(resolve_clear_rect.rect.extent.height));
++      }
++      for (const Transfer& cov_transfer : current_transfers) {
++        if (transfer_full_rt_overwrite) {
++          break;
++        }
++        Transfer::Rectangle cov_rects[Transfer::kMaxRectanglesWithCutout];
++        const uint32_t cov_count = cov_transfer.GetRectangles(
++            dest_rt_key.base_tiles, cov_pitch_tiles, dest_rt_key.msaa_samples, cov_is_64bpp,
++            edram_tile_count(), cov_rects, resolve_clear_rectangle);
++        for (uint32_t r = 0; r < cov_count; ++r) {
++          const int64_t x0 = int64_t(cov_rects[r].x_pixels) * int64_t(cov_scale_x);
++          const int64_t y0 = int64_t(cov_rects[r].y_pixels) * int64_t(cov_scale_y);
++          const int64_t x1 = x0 + int64_t(cov_rects[r].width_pixels) * int64_t(cov_scale_x);
++          const int64_t y1 = y0 + int64_t(cov_rects[r].height_pixels) * int64_t(cov_scale_y);
++          record_full_width_rect(x0, y0, x1, y1);
++          if (transfer_full_rt_overwrite) {
++            break;
++          }
++        }
++      }
++      if (!transfer_full_rt_overwrite && span_count > 0) {
++        std::sort(full_width_spans, full_width_spans + span_count);
++        int64_t covered_y = 0;
++        for (uint32_t s = 0; s < span_count; ++s) {
++          if (full_width_spans[s].first > covered_y) {
++            break;
++          }
++          if (full_width_spans[s].second > covered_y) {
++            covered_y = full_width_spans[s].second;
++          }
++          if (covered_y >= int64_t(dest_host_height)) {
++            transfer_full_rt_overwrite = true;
++            break;
++          }
++        }
++      }
++    }
++    const bool full_rt_dont_care = clear_only_full_rt || transfer_full_rt_overwrite;
++    if (full_rt_dont_care) {
+       transfer_render_pass_key.load_op_dont_care = 1;
+     }
+     VkRenderPass transfer_render_pass = GetHostRenderTargetsRenderPass(transfer_render_pass_key);
+@@ -5922,6 +5992,9 @@ void VulkanRenderTargetCache::PerformTransfersAndResolveClears(
+ 
+       command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+           transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
++      if (transfer_full_rt_overwrite) {
++        command_processor_.RecordLoadDontCareRenderPass();
++      }
+ 
+       if (stencil_clear_rectangle_count) {
+         VkClearAttachment* stencil_clear_attachment;

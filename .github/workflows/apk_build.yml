@@ -93,7 +93,8 @@ jobs:
             rexglue-android-draw-hotpath-opt.patch \
             rexglue-android-frame-telemetry.patch \
             rexglue-android-universal-tbdr-opt.patch \
-            rexglue-android-d3d9vk-combine.patch; do
+            rexglue-android-d3d9vk-combine.patch \
+            rexglue-android-tbdr-dontcare.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 

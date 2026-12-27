@@ -10,14 +10,19 @@
 #include "d3d9_vk/d3d9_rexglue_bridge.hpp"
 
 #include <android/log.h>
+#include <dlfcn.h>
+#include <link.h>
 #include <rex/cvar.h>
 
 #include <atomic>
 #include <chrono>
 #include <cstdio>
+#include <cstring>
 #include <fstream>
 #include <string>
 #include <thread>
+
+extern "C" uint32_t MclaMc3drShadow_FormatSummary(char* out_buf, uint32_t buf_size);
 
 namespace {
 
@@ -26,6 +31,68 @@ constexpr const char* kDriverLogPath = "/sdcard/mcla/driver_log.txt";
 constexpr const char* kAppLogPath = "/sdcard/mcla/app_logs.txt";
 
 std::atomic<bool> g_started{false};
+std::atomic<bool> g_rex_bound{false};
+
+using SetD3D9VkCallbacksFn = void (*)(
+    int (*)(uint32_t, uint32_t, uint32_t),
+    void (*)(uint64_t, uint8_t, const uint32_t*, uint32_t),
+    void (*)(uint64_t, uint64_t, uint32_t, uint32_t, uint32_t, uint32_t,
+             uint32_t, uint32_t, uint32_t, uint32_t),
+    void (*)(uint32_t, uint32_t, uint32_t),
+    void (*)());
+
+struct PhdrSearchCtx {
+  SetD3D9VkCallbacksFn fn = nullptr;
+  char matched_path[256]{};
+};
+
+int FindGpuPluginSetter(struct dl_phdr_info* info, size_t /*size*/, void* data) {
+  if (!info || !info->dlpi_name || !info->dlpi_name[0]) return 0;
+  if (!std::strstr(info->dlpi_name, "librexgpu-xenos.so")) return 0;
+  void* h = dlopen(info->dlpi_name, RTLD_NOLOAD | RTLD_LAZY);
+  if (!h) return 0;
+  void* sym = dlsym(h, "RexGlue_SetD3D9VkCallbacks");
+  if (sym) {
+    auto* ctx = static_cast<PhdrSearchCtx*>(data);
+    ctx->fn = reinterpret_cast<SetD3D9VkCallbacksFn>(sym);
+    std::snprintf(ctx->matched_path, sizeof(ctx->matched_path), "%s", info->dlpi_name);
+    return 1;
+  }
+  return 0;
+}
+
+void AppendWatchdogLine(const std::string& line);
+
+bool TryBindRexGlueCallbacks() {
+  if (g_rex_bound.load(std::memory_order_acquire)) return true;
+  SetD3D9VkCallbacksFn setter =
+      reinterpret_cast<SetD3D9VkCallbacksFn>(dlsym(RTLD_DEFAULT, "RexGlue_SetD3D9VkCallbacks"));
+  const char* method = "RTLD_DEFAULT";
+  PhdrSearchCtx phdr_ctx{};
+  if (!setter) {
+    if (void* h = dlopen("librexgpu-xenos.so", RTLD_NOLOAD | RTLD_LAZY)) {
+      setter = reinterpret_cast<SetD3D9VkCallbacksFn>(dlsym(h, "RexGlue_SetD3D9VkCallbacks"));
+      method = "RTLD_NOLOAD";
+    }
+  }
+  if (!setter) {
+    dl_iterate_phdr(&FindGpuPluginSetter, &phdr_ctx);
+    if (phdr_ctx.fn) {
+      setter = phdr_ctx.fn;
+      method = phdr_ctx.matched_path;
+    }
+  }
+  if (!setter) return false;
+  setter(&MclaD3D9Vk_RexGlueShouldForceScaleOnly, &MclaD3D9Vk_RexGlueOnShaderTranslated,
+         &MclaD3D9Vk_RexGlueOnDraw, &MclaD3D9Vk_RexGlueOnResolve, &MclaD3D9Vk_RexGlueOnPresent);
+  g_rex_bound.store(true, std::memory_order_release);
+  char msg[320];
+  std::snprintf(msg, sizeof(msg),
+                "[DIAG_WATCHDOG] [INFO] [REX_BIND] bound RexGlue_SetD3D9VkCallbacks via %s",
+                method);
+  AppendWatchdogLine(msg);
+  return true;
+}
 
 void AppendWatchdogLine(const std::string& line) {
   __android_log_print(ANDROID_LOG_INFO, "MCLA_DIAG", "%s", line.c_str());
@@ -96,10 +163,13 @@ void TailNewLines(const char* path, std::streampos& offset,
 }
 
 void WatchdogLoop() {
-  // Let ReXGlue/SDL/logging finish boot before touching files or cvars.
-  std::this_thread::sleep_for(std::chrono::seconds(4));
+  // Bind live callbacks as soon as librexgpu-xenos.so is loaded (handles RTLD_LOCAL staging).
+  for (uint32_t i = 0; i < 20u && !TryBindRexGlueCallbacks(); ++i) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(200));
+  }
   if (std::FILE* fp = std::fopen(kWatchdogLogPath, "w")) {
-    std::fprintf(fp, "[DIAG_WATCHDOG] [INFO] [INIT] MCLA runtime log detector active\n");
+    std::fprintf(fp, "[DIAG_WATCHDOG] [INFO] [INIT] MCLA runtime log detector active (rex_bound=%d)\n",
+                 g_rex_bound.load(std::memory_order_acquire) ? 1 : 0);
     std::fclose(fp);
   }
   AuditActiveCvars();
@@ -111,6 +181,9 @@ void WatchdogLoop() {
 
   while (true) {
     std::this_thread::sleep_for(std::chrono::seconds(3));
+    if (!g_rex_bound.load(std::memory_order_acquire)) {
+      TryBindRexGlueCallbacks();
+    }
     TailNewLines(kDriverLogPath, driver_off, report);
     TailNewLines(kAppLogPath, app_off, report);
     if ((++tick % 5u) == 0u) {
@@ -124,13 +197,18 @@ void WatchdogLoop() {
                     static_cast<unsigned long long>(report.total_bcn_fallbacks),
                     report.findings.size());
       AppendWatchdogLine(summary);
-      // Calling MclaD3D9Vk_RexGlueFormatSummary pulls d3d9_rexglue_bridge.o strongly into libmain.so
-      // so ReXGlue's weak bridge hooks resolve live at runtime.
+      // Calling MclaD3D9Vk_RexGlueFormatSummary pulls d3d9_rexglue_bridge.o strongly into libmain.so.
       char bridge_buf[320];
       if (MclaD3D9Vk_RexGlueFormatSummary(bridge_buf, sizeof(bridge_buf)) > 0u) {
         std::string bline = "[DIAG_WATCHDOG] [INFO] ";
         bline += bridge_buf;
         AppendWatchdogLine(bline);
+      }
+      char shadow_buf[320];
+      if (MclaMc3drShadow_FormatSummary(shadow_buf, sizeof(shadow_buf)) > 0u) {
+        std::string sline = "[DIAG_WATCHDOG] [INFO] ";
+        sline += shadow_buf;
+        AppendWatchdogLine(sline);
       }
     }
   }

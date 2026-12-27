@@ -44,6 +44,7 @@ set(MCLA_SOURCES
     src/job_workers.cpp
     src/freed_textures.cpp
     src/object_diagnostics.cpp
+    src/mcla_mc3dr_shadow.cpp
     src/mcla_diag_watchdog.cpp
 )
 
