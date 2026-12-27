@@ -43,6 +43,34 @@ REXCVAR_DEFINE_BOOL(mcla_foliage_impostors, true, "MCLA",
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_BOOL(mcla_fullscreen_blur, true, "MCLA", "The full-screen blur pass (next start)")
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_fastdraw, REX_PLATFORM_ANDROID != 0, "MCLA",
+    "Enable Rockstar's built-in fastdraw mode (phase mask 0x3E3F8A00, MSAA off, fast path)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_no_ao, REX_PLATFORM_ANDROID != 0, "MCLA",
+    "Enable Rockstar's built-in noao switch (disables ambient occlusion across 8 call sites)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_fastrez, false, "MCLA",
+    "Experimental: enable Rockstar's built-in fastrez switch (hack rendertarget mem pool)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_no_particles, false, "MCLA",
+    "Experimental: enable Rockstar's built-in noparticles switch (next start)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_no_props, false, "MCLA",
+    "Experimental: enable Rockstar's built-in noprops switch (next start)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_BOOL(
+    mcla_no_trees, false, "MCLA",
+    "Experimental: enable Rockstar's built-in notrees switch (next start)")
+    .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
+REXCVAR_DEFINE_DOUBLE(
+    mcla_draw_distance, 0.0, "MCLA",
+    "Override global city draw distance float at 0x827E0DCC (0 = game default 12500.0)")
+    .range(0.0, 20000.0);
 
 // Graphics fixes the game applies as defaults of SDK options (MclaApplyGraphicsFixDefaults, below).
 REXCVAR_DEFINE_BOOL(mcla_vinyl_readback, true, "MCLA",
@@ -185,6 +213,13 @@ const DevSwitch kDevSwitches[] = {
     {"fastVehShadows", [] { return bool(REXCVAR_GET(mcla_fast_car_shadows)); }},
     {"noimpostors", [] { return !REXCVAR_GET(mcla_foliage_impostors); }},
     {"nofsblur", [] { return !REXCVAR_GET(mcla_fullscreen_blur); }},
+    {"fastdraw", [] { return bool(REXCVAR_GET(mcla_fastdraw)); }},
+    {"noao", [] { return bool(REXCVAR_GET(mcla_no_ao)); }},
+    {"noaa", [] { return REXCVAR_GET(mcla_anti_aliasing) != "msaa"; }},
+    {"fastrez", [] { return bool(REXCVAR_GET(mcla_fastrez)); }},
+    {"noparticles", [] { return bool(REXCVAR_GET(mcla_no_particles)); }},
+    {"noprops", [] { return bool(REXCVAR_GET(mcla_no_props)); }},
+    {"notrees", [] { return bool(REXCVAR_GET(mcla_no_trees)); }},
 };
 
 // The value every switch gets: a guest string "1", which satisfies both the
@@ -530,6 +565,22 @@ void TickAbTest() {
 
 }  // namespace
 
+constexpr uint32_t kDrawDistanceGlobal = 0x827E0DCC;
+
+void ApplyDrawDistanceOverride(uint8_t* base) {
+  static float applied = 0.0f;
+  const float wanted = float(REXCVAR_GET(mcla_draw_distance));
+  if (wanted <= 0.0f || wanted == applied) {
+    return;
+  }
+  const float current = ReadFloat(base, kDrawDistanceGlobal);
+  if (current != wanted) {
+    WriteFloat(base, kDrawDistanceGlobal, wanted);
+    REXLOG_INFO("perf options: draw distance override {:.1f} -> {:.1f}", current, wanted);
+  }
+  applied = wanted;
+}
+
 // Once a frame, from the frame timer hook.
 void MclaTickPerfOptions() {
   uint8_t* base = Base();
@@ -539,6 +590,7 @@ void MclaTickPerfOptions() {
   TickAbTest();
   ApplyShadowPhases(base);
   ApplyAmbientIfChanged(base);
+  ApplyDrawDistanceOverride(base);
 }
 
 bool MclaFsrNextStart() {

@@ -117,6 +117,7 @@ uint64_t NowMicros() {
 
 const char* PhaseName(uint32_t phase) {
   switch (phase) {
+    case 0x00000001u: return "PrePass_FastOff";
     case 0x00000002u: return "Reflection";
     case 0x00000004u: return "EnvMap0";
     case 0x00000008u: return "EnvMap1";
@@ -126,7 +127,12 @@ const char* PhaseName(uint32_t phase) {
     case 0x00000100u: return "SunShadow3";
     case 0x00000400u: return "NightShadow";
     case kPhaseScene: return "MainScene";
+    case 0x00001000u: return "Phase1000_FastOff";
+    case 0x00010000u: return "VehiclePass";
+    case 0x00020000u: return "Phase20000_Heavy";
+    case 0x00080000u: return "Phase80000_Heavy";
     case kPhaseTranslucent: return "Translucent";
+    case 0x00400000u: return "Menu4x_FastOff";
     case kPhaseComposite: return "Composite";
     case kPhasePost: return "Post";
     case kPhaseTonemap: return "Tonemap";
