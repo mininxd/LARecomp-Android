@@ -37,6 +37,7 @@
 #include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_executor.hpp"
 #include "d3d9_vk_resources.hpp"
+#include "d3d9_rexglue_bridge.hpp"
 #include "d3d9_spirv_codec.hpp"
 #include "d3d9_vk_shader_pipeline.hpp"
 #include "d3d9_xenos_spirv.hpp"
@@ -1123,12 +1124,39 @@ int main() {
   const auto* cached_vs = reg_cache.Find(ShaderKey{compiled_vs.hash64, ShaderStage::kVertex});
   assert(cached_vs && *cached_vs == compiled_vs.spirv_result.spirv);
 
-  std::cout << "d3d9_vk_test PASSED: all 42 suites green!"
+  // 43. Verify live ReXGlue <-> d3d9_vk C-ABI bridge hooks (scale_only MSAA, SPIR-V, draw, BCn).
+  ResetRexGlueBridgeStats();
+  assert(MclaD3D9Vk_RexGlueShouldForceScaleOnly(50u, 4u, 1280u) == 1);
+  assert(MclaD3D9Vk_RexGlueShouldForceScaleOnly(50u, 2u, 1280u) == 1);
+  assert(MclaD3D9Vk_RexGlueShouldForceScaleOnly(100u, 4u, 1280u) == 0);
+  assert(MclaD3D9Vk_RexGlueShouldForceScaleOnly(50u, 4u, 320u) == 0);
+  MclaD3D9Vk_RexGlueOnShaderTranslated(compiled_vs.hash64, 0u,
+                                       compiled_vs.spirv_result.spirv.data(),
+                                       static_cast<uint32_t>(compiled_vs.spirv_result.spirv.size()));
+  MclaD3D9Vk_RexGlueOnDraw(0x4D181C0D99016B72ULL, 0xEEFF113E5FD82321ULL, 3u, 1u, 1280u, 720u,
+                           4u, 4u, 1024u, 0x3u);
+  MclaD3D9Vk_RexGlueOnResolve(0x06C5D000u, 960u, 640u);
+  MclaD3D9Vk_RexGlueOnPresent();
+  const RexGlueBridgeSnapshot bsnap = GetRexGlueBridgeSnapshot();
+  assert(bsnap.scale_only_forced == 2u);
+  assert(bsnap.shaders_captured == 1u && bsnap.shaders_valid_spirv == 1u);
+  assert(bsnap.spirv_mspv_bytes > 0u && bsnap.spirv_mspv_bytes < bsnap.spirv_raw_bytes);
+  assert(bsnap.total_draws == 1u && bsnap.msaa4_draws == 1u);
+  assert(bsnap.resolves == 1u && bsnap.presents == 1u);
+  char bsum[320]{};
+  assert(MclaD3D9Vk_RexGlueFormatSummary(bsum, sizeof(bsum)) > 0u);
+  assert(std::string(bsum).find("[REX+D3D9VK]") == 0u);
+  const uint8_t br_bc1_blk[8] = {0x00, 0xF8, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00};
+  uint8_t br_bc1_out[4 * 4 * 4]{};
+  assert(MclaD3D9Vk_RexGlueDecodeBcn(1u, br_bc1_blk, 4u, 4u, br_bc1_out) == 1);
+  assert(br_bc1_out[0] == 255 && br_bc1_out[1] == 0 && br_bc1_out[2] == 0);
+
+  std::cout << "d3d9_vk_test PASSED: all 43 suites green!"
             << " ui_batch=1000->" << ui_plan.batch_stats.output_draws
             << " pred_ps=" << pred_tr.spirv.size() << "w"
             << " if_cf=" << if_tr.spirv.size() << "w"
             << " sw_cf=" << sw_tr.spirv.size() << "w"
             << " mspv=" << codec_stats.raw_bytes << "->" << codec_stats.compressed_bytes << "B"
-            << " bundle_chars=" << cpp_bundle.size() << "\n";
+            << " bridge=" << bsum << "\n";
   return 0;
 }

@@ -7,6 +7,7 @@
 #if defined(__ANDROID__)
 
 #include "d3d9_vk/d3d9_log_detector.hpp"
+#include "d3d9_vk/d3d9_rexglue_bridge.hpp"
 
 #include <android/log.h>
 #include <rex/cvar.h>
@@ -123,6 +124,14 @@ void WatchdogLoop() {
                     static_cast<unsigned long long>(report.total_bcn_fallbacks),
                     report.findings.size());
       AppendWatchdogLine(summary);
+      // Calling MclaD3D9Vk_RexGlueFormatSummary pulls d3d9_rexglue_bridge.o strongly into libmain.so
+      // so ReXGlue's weak bridge hooks resolve live at runtime.
+      char bridge_buf[320];
+      if (MclaD3D9Vk_RexGlueFormatSummary(bridge_buf, sizeof(bridge_buf)) > 0u) {
+        std::string bline = "[DIAG_WATCHDOG] [INFO] ";
+        bline += bridge_buf;
+        AppendWatchdogLine(bline);
+      }
     }
   }
 }
