@@ -37,6 +37,7 @@
 #include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_executor.hpp"
 #include "d3d9_vk_resources.hpp"
+#include "d3d9_mc3dr_hle.hpp"
 #include "d3d9_rexglue_bridge.hpp"
 #include "d3d9_spirv_codec.hpp"
 #include "d3d9_vk_shader_pipeline.hpp"
@@ -596,7 +597,7 @@ int main() {
   assert(ChooseUniversalPresentMode({2}, true) == 2u);
   size_t icount = 0;
   const InterceptEntry* itbl = GetInterceptTable(icount);
-  assert(itbl != nullptr && icount == 8);
+  assert(itbl != nullptr && icount == 20);
   assert(FindInterceptByAddr(0x821795F8u)->role == InterceptRole::kDrawPrimitive);
   assert(FindInterceptByAddr(0x82179588u)->role == InterceptRole::kDrawIndexedPrimitive);
 
@@ -1151,12 +1152,63 @@ int main() {
   assert(MclaD3D9Vk_RexGlueDecodeBcn(1u, br_bc1_blk, 4u, 4u, br_bc1_out) == 1);
   assert(br_bc1_out[0] == 255 && br_bc1_out[1] == 0 && br_bc1_out[2] == 0);
 
-  std::cout << "d3d9_vk_test PASSED: all 43 suites green!"
-            << " ui_batch=1000->" << ui_plan.batch_stats.output_draws
-            << " pred_ps=" << pred_tr.spirv.size() << "w"
-            << " if_cf=" << if_tr.spirv.size() << "w"
-            << " sw_cf=" << sw_tr.spirv.size() << "w"
-            << " mspv=" << codec_stats.raw_bytes << "->" << codec_stats.compressed_bytes << "B"
-            << " bridge=" << bsum << "\n";
+  // 44. Verify expanded 20-entry reverse-engineered MCLA grcDevice/IDirect3DDevice9 intercept table.
+  size_t ic_count = 0;
+  const InterceptEntry* ic_tbl = GetInterceptTable(ic_count);
+  assert(ic_tbl && ic_count == 20u);
+  assert(FindInterceptByAddr(0x8217BDE8u) &&
+         FindInterceptByAddr(0x8217BDE8u)->direct_target_addr == 0x82417678u);
+  assert(FindInterceptByAddr(0x82189CE0u) &&
+         FindInterceptByAddr(0x82189CE0u)->caller_count == 137u);
+  assert(FindInterceptByAddr(0x8217A140u) &&
+         FindInterceptByAddr(0x8217A140u)->direct_target_addr == 0x8241CD88u);
+  assert(mcla_d3d9_globals::kD3DDevicePtr == 0x82839254u);
+  assert(mcla_d3d9_globals::kViewportYFlipSentinel == 0x1A220197u);
+
+  // 45. Verify mc3dr-style dedicated render-thread HLE (dirty skips, +0x80 BE consts, batching).
+  std::vector<uint8_t> hle_mem(0x400u, 0u);
+  // Put 16 big-endian float4 constants starting at block_va(0x40) + 0x80 = 0xC0.
+  write_be_f32(hle_mem, 0xC0u + 0u, 1.5f);
+  write_be_f32(hle_mem, 0xC0u + 12u, 2.25f);
+  GuestMemoryView hle_view{hle_mem.data(), static_cast<uint32_t>(hle_mem.size()), 0u};
+
+  Mc3drGrcDeviceHle hle;
+  hle.StartRenderThread();
+  hle.OnSetRenderTarget(0u, 0x100000u, 1280u, 720u, 3u);
+  hle.OnSetRenderTarget(0u, 0x100000u, 1280u, 720u, 3u);  // duplicate -> dirty skip
+  hle.OnSetDepthStencil(0x200000u, 1280u, 720u, 1u);
+  hle.OnSetVertexDecl(hle_view, 0x300000u);
+  hle.OnSetVertexDecl(hle_view, 0x300000u);  // duplicate -> dirty skip
+  hle.OnSetTexture(0u, 0x400000u);
+  hle.OnSetTexture(0u, 0x400000u);  // duplicate -> dirty skip
+  hle.OnUploadGlobalConstants(hle_view, 0x40u, true);
+  hle.OnClear(0x7u, 0xFF112233u, 0, 0, 1280u, 720u, 1.0f, 0u);
+  hle.OnBeginTiling();
+  for (int i = 0; i < 6; ++i) {
+    hle.OnDrawPrimitive(hle_view, 4u, static_cast<uint32_t>(i * 36), 12u);
+  }
+  hle.OnDrawIndexedPrimitive(hle_view, 4u, 0u, 24u);
+  hle.OnBeginVerticesQuad(8u, 3u, 28u);
+  hle.OnEndTiling();
+  const uint64_t f_id = hle.OnPresent();
+  hle.WaitBatch(f_id);
+  hle.StopRenderThread();
+
+  const Mc3drHleStats hs = hle.GetStats();
+  assert(hs.batches_submitted >= 1u && hs.batches_executed == hs.batches_submitted);
+  assert(hs.dirty_skips == 3u);
+  assert(hs.constant_uploads == 1u);
+  assert(hs.draws_recorded == 8u);
+  assert(hs.draws_merged >= 5u);
+  assert(hs.frames_presented == 1u);
+  assert(std::fabs(hle.render_state().vs_constants[0][0] - 1.5f) < 1e-5f);
+  assert(std::fabs(hle.render_state().ps_constants[0][3] - 2.25f) < 1e-5f);
+
+  std::cout << "d3d9_vk_test PASSED: all 45 suites green!"
+            << " ic_entries=" << ic_count
+            << " mc3dr_draws=" << hs.draws_recorded
+            << " mc3dr_merged=" << hs.draws_merged
+            << " mc3dr_dirty_skips=" << hs.dirty_skips
+            << " ui_batch=1000->" << ui_plan.batch_stats.output_draws << "\n";
   return 0;
 }
