@@ -623,6 +623,7 @@ void SetRuntimeInfo(const std::string& files_dir, const std::string& cache_dir,
                     const std::string& native_lib_dir, const std::string& abi,
                     const std::string& device_model, int sdk_int,
                     const std::string& version_name, bool plugin_staged,
+                    const std::string& plugin_stage, int64_t plugin_stage_ms,
                     const std::string& plugin_error) {
   g_files_dir = files_dir;
   g_cache_dir = cache_dir;
@@ -636,9 +637,11 @@ void SetRuntimeInfo(const std::string& files_dir, const std::string& cache_dir,
 
   InitEarly();
   WriteDriver("INFO", "INIT",
-              "files_dir=%s cache_dir=%s native_lib_dir=%s abi=%s plugin_staged=%d error=%s",
+              "files_dir=%s cache_dir=%s native_lib_dir=%s abi=%s plugin_staged=%d "
+              "plugin_stage=%s plugin_stage_ms=%lld error=%s",
               g_files_dir.c_str(), g_cache_dir.c_str(), g_native_lib_dir.c_str(),
               g_abi.c_str(), plugin_staged ? 1 : 0,
+              plugin_stage.c_str(), static_cast<long long>(plugin_stage_ms),
               plugin_error.empty() ? "none" : plugin_error.c_str());
   if (!plugin_staged) {
     WriteObject(ObjSeverity::Error, "RENDER",
@@ -858,7 +861,8 @@ extern "C" JNIEXPORT void JNICALL
 Java_io_github_mininxd_mclarecomp_MclaActivity_nativeSetRuntimeInfo(
     JNIEnv* env, jclass, jstring files_dir, jstring cache_dir, jstring native_lib_dir,
     jstring abi, jstring device_model, jint sdk_int, jstring version_name,
-    jboolean plugin_staged, jstring plugin_error) {
+    jboolean plugin_staged, jstring plugin_stage, jlong plugin_stage_ms,
+    jstring plugin_error) {
   auto to_str = [env](jstring js) -> std::string {
     if (!js) return {};
     const char* s = env->GetStringUTFChars(js, nullptr);
@@ -869,6 +873,7 @@ Java_io_github_mininxd_mclarecomp_MclaActivity_nativeSetRuntimeInfo(
   mcla::logx::SetRuntimeInfo(
       to_str(files_dir), to_str(cache_dir), to_str(native_lib_dir),
       to_str(abi), to_str(device_model), static_cast<int>(sdk_int),
-      to_str(version_name), plugin_staged == JNI_TRUE, to_str(plugin_error));
+      to_str(version_name), plugin_staged == JNI_TRUE, to_str(plugin_stage),
+      static_cast<int64_t>(plugin_stage_ms), to_str(plugin_error));
 }
 #endif

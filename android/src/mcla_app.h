@@ -56,7 +56,7 @@ class MclaApp : public rex::ReXApp {
   std::unique_ptr<rex::ui::ImGuiDialog> fps_counter_;
   void InstallCrashTrace();
   void ConfigureFrameTiming();
-  void ApplyPcDefaults();
+  void ApplyHostDefaults();
   void FollowCursorSetting();
   void StartProfilerIfRequested();
 

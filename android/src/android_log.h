@@ -28,6 +28,7 @@ void SetRuntimeInfo(const std::string& files_dir, const std::string& cache_dir,
                     const std::string& native_lib_dir, const std::string& abi,
                     const std::string& device_model, int sdk_int,
                     const std::string& version_name, bool plugin_staged,
+                    const std::string& plugin_stage, int64_t plugin_stage_ms,
                     const std::string& plugin_error);
 
 // Logs an informational/warning/error line directly to app_logs.txt + logcat.

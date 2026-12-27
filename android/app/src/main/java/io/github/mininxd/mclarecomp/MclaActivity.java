@@ -4,6 +4,7 @@ import android.content.pm.ActivityInfo;
 import android.content.pm.PackageInfo;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.util.Log;
 import android.view.View;
 import android.view.WindowInsets;
@@ -14,8 +15,13 @@ import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.IOException;
 import java.io.PrintWriter;
 import java.io.StringWriter;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.Files;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -34,6 +40,8 @@ public final class MclaActivity extends SDLActivity {
             int sdkInt,
             String versionName,
             boolean pluginStaged,
+            String pluginStage,
+            long pluginStageMs,
             String pluginError);
 
     @Override protected String[] getLibraries() {
@@ -50,20 +58,62 @@ public final class MclaActivity extends SDLActivity {
 
         File source = new File(getApplicationInfo().nativeLibraryDir, "librexgpu-xenos.so");
         File target = new File(getFilesDir(), "librexgpu-xenos.so");
+        File stamp = new File(getFilesDir(), "librexgpu-xenos.stage");
         boolean pluginStaged = false;
+        String pluginStage = "failed";
         String pluginError = "";
-        try (FileInputStream input = new FileInputStream(source);
-             FileOutputStream output = new FileOutputStream(target)) {
-            byte[] buffer = new byte[65536];
-            int count;
-            while ((count = input.read(buffer)) != -1) {
-                output.write(buffer, 0, count);
+        long pluginStageStart = SystemClock.elapsedRealtime();
+        long packageVersionCode = 0;
+        try {
+            if (!source.isFile() || source.length() == 0) {
+                throw new IOException("Missing or empty Xenos Vulkan plugin: " + source);
             }
-            pluginStaged = target.exists() && target.length() > 0;
+            try {
+                PackageInfo packageInfo = getPackageManager().getPackageInfo(getPackageName(), 0);
+                packageVersionCode = packageInfo.getLongVersionCode();
+            } catch (Exception ignored) {
+            }
+
+            if (isStagedPluginCurrent(source, target, stamp, packageVersionCode)) {
+                pluginStaged = true;
+                pluginStage = "cached";
+            } else {
+                File stagedTemp = new File(getFilesDir(), "librexgpu-xenos.so.tmp");
+                File stampTemp = new File(getFilesDir(), "librexgpu-xenos.stage.tmp");
+                try (FileInputStream pluginInput = new FileInputStream(source);
+                     FileOutputStream output = new FileOutputStream(stagedTemp)) {
+                    byte[] buffer = new byte[65536];
+                    int count;
+                    while ((count = pluginInput.read(buffer)) != -1) {
+                        output.write(buffer, 0, count);
+                    }
+                    output.getFD().sync();
+                }
+                moveReplacing(stagedTemp, target);
+                pluginStaged = target.isFile() && target.length() == source.length();
+                if (!pluginStaged) {
+                    throw new IOException("Staged plugin size does not match APK plugin");
+                }
+                pluginStage = "copied";
+                try {
+                    try (FileOutputStream output = new FileOutputStream(stampTemp)) {
+                        output.write(pluginStamp(source, packageVersionCode)
+                                .getBytes(StandardCharsets.UTF_8));
+                        output.getFD().sync();
+                    }
+                    moveReplacing(stampTemp, stamp);
+                } catch (Exception error) {
+                    Log.w(TAG, "Cannot save the Xenos plugin staging stamp", error);
+                    pluginStage = "copied-no-stamp";
+                }
+            }
         } catch (Throwable error) {
             pluginError = error.getClass().getSimpleName() + ": " + error.getMessage();
             Log.e(TAG, "Cannot stage the Xenos Vulkan plugin", error);
         }
+        long pluginStageMs = SystemClock.elapsedRealtime() - pluginStageStart;
+        Log.i(TAG, "Xenos plugin stage=" + pluginStage + " elapsed_ms=" + pluginStageMs +
+                " bytes=" + source.length());
 
         super.onCreate(state);
         if (!mBrokenLibraries) {
@@ -91,6 +141,8 @@ public final class MclaActivity extends SDLActivity {
                         Build.VERSION.SDK_INT,
                         versionName,
                         pluginStaged,
+                        pluginStage,
+                        pluginStageMs,
                         pluginError);
             } catch (Throwable error) {
                 Log.e(TAG, "nativeSetRuntimeInfo failed", error);
@@ -102,6 +154,34 @@ public final class MclaActivity extends SDLActivity {
                     "pluginStaged=" + pluginStaged + " pluginError=" + pluginError);
         }
         applyImmersive();
+    }
+
+    private static String pluginStamp(File source, long packageVersionCode) {
+        return "1\n" + packageVersionCode + "\n" + source.length() + "\n" +
+                source.lastModified() + "\n";
+    }
+
+    private static boolean isStagedPluginCurrent(
+            File source, File target, File stamp, long packageVersionCode) {
+        if (!source.isFile() || !target.isFile() || !stamp.isFile() ||
+                target.length() != source.length()) {
+            return false;
+        }
+        try {
+            String saved = new String(Files.readAllBytes(stamp.toPath()), StandardCharsets.UTF_8);
+            return saved.equals(pluginStamp(source, packageVersionCode));
+        } catch (Exception ignored) {
+            return false;
+        }
+    }
+
+    private static void moveReplacing(File source, File target) throws Exception {
+        try {
+            Files.move(source.toPath(), target.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
+        } catch (AtomicMoveNotSupportedException ignored) {
+            Files.move(source.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING);
+        }
     }
 
     private void installUncaughtExceptionHandler() {

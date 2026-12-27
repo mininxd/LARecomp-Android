@@ -159,7 +159,7 @@ jobs:
             echo "DISCORD_WEBHOOK secret is not configured; skipping notification."
             exit 0
           fi
-          NOTE="$(git log -1 --pretty=%s)"
+          NOTE="$(git show -s --format=%s "$COMMIT_SHA")"
           export NOTE RUN_URL COMMIT_SHORT="${COMMIT_SHA:0:7}"
           python3 - <<'PY' > "$RUNNER_TEMP/discord_payload.json"
           import json, os

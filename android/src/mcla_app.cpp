@@ -723,7 +723,7 @@ void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
   }
 
   // Loaded here, also for "any" (the plugin named by --gpu_plugin, with its own
-  // default backend, as the SDK would load it), so that the PC defaults reach
+  // default backend, as the SDK would load it), so that host defaults reach
   // the GPU's options before the GPU starts. A backend that fails to load falls
   // back to the plugin's default, as the SDK would do next; if that fails too,
   // the SDK tries once more and reports it.
@@ -762,7 +762,7 @@ void MclaApp::OnPreSetup(rex::RuntimeConfig& config) {
                             config.gpu_plugin.c_str());
   }
   mcla::logx::FlushAll();
-  ApplyPcDefaults();
+  ApplyHostDefaults();
   MclaMigrateAntiAliasing();
   MclaApplyPreset();
 #ifdef _WIN32
@@ -952,7 +952,7 @@ static void ApplyCpuDefaults() {
 // them. Most were options the Windows launcher passed. Set once the GPU
 // plugin, which defines them, is loaded, and before the GPU starts, which
 // reads edram_tiles.
-void MclaApp::ApplyPcDefaults() {
+void MclaApp::ApplyHostDefaults() {
   // - uploaded guest memory stays valid across frames instead of being copied
   //   to the GPU again every frame;
   // - vertex shaders of draws with clipping off run on the CPU, as in Xenia,
@@ -1057,11 +1057,11 @@ void MclaApp::ApplyPcDefaults() {
   for (const auto& [name, value] : kDefaults) {
     const bool user_set = rex::cvar::GetFlagSource(name) != rex::cvar::Source::kDefault;
     if (!rex::cvar::SetDefaultValue(name, value)) {
-      REXLOG_WARN("PC defaults: {} = {} not taken", name, value);
+      REXLOG_WARN("host defaults: {} = {} not taken", name, value);
     } else if (user_set) {
-      REXLOG_INFO("PC defaults: {} = {} set by the user", name, rex::cvar::GetFlagByName(name));
+      REXLOG_INFO("host defaults: {} = {} set by the user", name, rex::cvar::GetFlagByName(name));
     } else {
-      REXLOG_INFO("PC defaults: {} = {}", name, value);
+      REXLOG_INFO("host defaults: {} = {}", name, value);
     }
   }
 #ifdef _WIN32
