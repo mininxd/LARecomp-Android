@@ -54,3 +54,24 @@ if(ANDROID)
     target_link_libraries(mcla PRIVATE log)
     target_link_options(mcla PRIVATE -Wl,--wrap=pthread_create)
 endif()
+
+# Standalone mc3dr-style D3D9 -> Vulkan 1.1 HLE module (universal Android).
+# Compiled as a static library so it is verified by Android NDK 28 arm64 builds
+# without modifying existing runtime boolean switches or adding DT_NEEDED libvulkan.so.
+set(MCLA_D3D9_VK_SOURCES
+    src/d3d9_vk/d3d9_state.cpp
+    src/d3d9_vk/d3d9_vdecl.cpp
+    src/d3d9_vk/d3d9_texture.cpp
+    src/d3d9_vk/d3d9_vk_resources.cpp
+    src/d3d9_vk/d3d9_descriptors.cpp
+    src/d3d9_vk/d3d9_shader_cache.cpp
+    src/d3d9_vk/d3d9_hooks.cpp
+    src/d3d9_vk/d3d9_cmd_queue.cpp
+    src/d3d9_vk/d3d9_vk_backend.cpp
+)
+add_library(mcla_d3d9_vk STATIC ${MCLA_D3D9_VK_SOURCES})
+target_include_directories(mcla_d3d9_vk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src/d3d9_vk)
+target_compile_definitions(mcla_d3d9_vk PUBLIC D3D9_VK_HAS_VULKAN)
+if(ANDROID)
+    target_compile_options(mcla_d3d9_vk PRIVATE -Wall -Wextra -Werror)
+endif()

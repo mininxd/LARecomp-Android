@@ -95,7 +95,7 @@ android {
                     "-Drexglue_DIR=${rexSdkInstallDirPath}/lib/cmake/rexglue",
                     "-DCMAKE_PREFIX_PATH=${rexSdkInstallDirPath}"
                 )
-                targets "mcla"
+                targets "mcla", "mcla_d3d9_vk"
             }
         }
     }
