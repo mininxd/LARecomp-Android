@@ -58,13 +58,6 @@ std::atomic<uint64_t> g_calls_reset_rt{0};
 std::atomic<uint64_t> g_calls_quad{0};
 std::atomic<uint64_t> g_shadow_skips{0};
 
-uint32_t ResolveGuestPrimType(const uint8_t* base, uint32_t grc_prim) {
-  if (!base || grc_prim > 16u) return grc_prim;
-  const uint32_t addr = kGrcPrimLutAddr + grc_prim * 4u;
-  if (!IsReadableGuestRange(addr, 4u)) return grc_prim;
-  return ReadGuestBe32(base, addr);
-}
-
 bool IsReadableGuestRange(uint32_t addr, uint32_t size) {
   auto* runtime = rex::Runtime::instance();
   auto* mem = runtime ? runtime->memory() : nullptr;
@@ -83,6 +76,13 @@ uint32_t ReadGuestBe32(const uint8_t* base, uint32_t addr) {
   uint32_t v = 0;
   std::memcpy(&v, base + addr, sizeof(v));
   return __builtin_bswap32(v);
+}
+
+uint32_t ResolveGuestPrimType(const uint8_t* base, uint32_t grc_prim) {
+  if (!base || grc_prim > 16u) return grc_prim;
+  const uint32_t addr = kGrcPrimLutAddr + grc_prim * 4u;
+  if (!IsReadableGuestRange(addr, 4u)) return grc_prim;
+  return ReadGuestBe32(base, addr);
 }
 
 void EnsureShadowStartedAndLocked(const std::unique_lock<std::mutex>&) {
