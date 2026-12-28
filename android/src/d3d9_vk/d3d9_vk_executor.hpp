@@ -34,16 +34,16 @@ struct ExecutionStats {
   uint64_t pipelines_bound = 0;
 };
 
-// Host-portable secondary command-buffer replay harness (dry-run & live Vulkan stats).
-class VkReplayRecorder {
- public:
-  ExecutionStats RecordPlanDryRun(const FrameExecutionPlan& plan) const;
-};
-
 struct FrameExecutionPlan {
   std::vector<DrawCmd> batched_cmds;
   FrameGraphStats fg_stats{};
   DrawBatchStats batch_stats{};
+};
+
+// Host-portable secondary command-buffer replay harness (dry-run & live Vulkan stats).
+class VkReplayRecorder {
+ public:
+  ExecutionStats RecordPlanDryRun(const FrameExecutionPlan& plan) const;
 };
 
 // Pure host-portable frame compiler: batches contiguous draws, runs TBDR frame-graph analysis,
