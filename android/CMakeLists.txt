@@ -91,6 +91,9 @@ set(MCLA_D3D9_VK_SOURCES
     src/d3d9_vk/d3d9_vk_executor.cpp
     src/d3d9_vk/d3d9_runtime_bridge.cpp
     src/d3d9_vk/d3d9_rexglue_bridge.cpp
+    src/d3d9_vk/d3d9_debug_metrics.cpp
+    src/d3d9_vk/d3d9_tbdr_opt.cpp
+    src/d3d9_vk/d3d9_shader_telemetry.cpp
     src/d3d9_vk/d3d9_mc3dr_hle.cpp
     src/d3d9_vk/d3d9_live_hooks.cpp
     src/d3d9_vk/d3d9_guest_adapter.cpp

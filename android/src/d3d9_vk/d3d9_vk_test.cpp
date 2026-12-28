@@ -37,9 +37,12 @@
 #include "d3d9_vk_dispatch.hpp"
 #include "d3d9_vk_executor.hpp"
 #include "d3d9_vk_resources.hpp"
+#include "d3d9_debug_metrics.hpp"
 #include "d3d9_mc3dr_hle.hpp"
 #include "d3d9_rexglue_bridge.hpp"
+#include "d3d9_shader_telemetry.hpp"
 #include "d3d9_spirv_codec.hpp"
+#include "d3d9_tbdr_opt.hpp"
 #include "d3d9_vk_shader_pipeline.hpp"
 #include "d3d9_xenos_spirv.hpp"
 
@@ -1152,10 +1155,10 @@ int main() {
   assert(MclaD3D9Vk_RexGlueDecodeBcn(1u, br_bc1_blk, 4u, 4u, br_bc1_out) == 1);
   assert(br_bc1_out[0] == 255 && br_bc1_out[1] == 0 && br_bc1_out[2] == 0);
 
-  // 44. Verify expanded 20-entry reverse-engineered MCLA grcDevice/IDirect3DDevice9 intercept table.
+  // 44. Verify expanded reverse-engineered MCLA grcDevice/IDirect3DDevice9 intercept table.
   size_t ic_count = 0;
   const InterceptEntry* ic_tbl = GetInterceptTable(ic_count);
-  assert(ic_tbl && ic_count == 20u);
+  assert(ic_tbl && ic_count >= 40u);
   assert(FindInterceptByAddr(0x8217BDE8u) &&
          FindInterceptByAddr(0x8217BDE8u)->direct_target_addr == 0x82417678u);
   assert(FindInterceptByAddr(0x82189CE0u) &&
@@ -1204,7 +1207,69 @@ int main() {
   assert(std::fabs(hle.render_state().vs_constants[0][0] - 1.5f) < 1e-5f);
   assert(std::fabs(hle.render_state().ps_constants[0][3] - 2.25f) < 1e-5f);
 
-  std::cout << "d3d9_vk_test PASSED: all 45 suites green!"
+  // 46. Verify TbdrCoveragePlanner horizontal-band interval merging + pass-key normalizer.
+  TbdrCoveragePlanner cov;
+  cov.Reset(1280u, 720u);
+  cov.AddRect({0, 0, 1280, 360});
+  assert(!cov.CoversFullTarget());
+  cov.AddRect({0, 360, 1280, 720});
+  assert(cov.CoversFullTarget());
+  assert(TbdrCoveragePlanner::NormalizeRenderPassKey(0x0400001Fu) == 0x0000001Fu);
+
+  // 47. Verify HotPageDiffTracker dirty detection and unchanged upload skipping.
+  HotPageDiffTracker shm_diff;
+  std::vector<uint8_t> page_a(4096u, 0x11u);
+  assert(shm_diff.MarkPageIfDirty(7u, page_a.data(), page_a.size()));
+  assert(!shm_diff.MarkPageIfDirty(7u, page_a.data(), page_a.size()));
+  page_a[12] = 0x22u;
+  assert(shm_diff.MarkPageIfDirty(7u, page_a.data(), page_a.size()));
+  assert(shm_diff.stats().pages_dirty == 2u && shm_diff.stats().pages_skipped == 1u);
+
+  // 48. Verify PipelineSeedRegistry pre-seeded placeholder-skip pairs from 15:07 phone log.
+  PipelineSeedRegistry seed_reg;
+  assert(seed_reg.IsKnownPlaceholderPair(0x655715E3FCFA8DD8ULL, 0x318F3EE4E6A33CACULL));
+  assert(seed_reg.IsKnownPlaceholderPair(0x9A20518C475B144BULL, 0xF10DE4E9F0432A69ULL));
+  assert(!seed_reg.IsKnownPlaceholderPair(0x1234ULL, 0x5678ULL));
+
+  // 49. Verify ShaderTelemetryLog + mc3dr-style DebugMetrics formatting.
+  ShaderTelemetryLog sh_log;
+  sh_log.RecordShader(0xABCDEFULL, true, true, 1000u, 400u, true);
+  assert(sh_log.GetStats().unique_shaders == 1u && sh_log.GetStats().placeholder_hits == 1u);
+  DebugMetrics_Reset();
+  DebugMetrics_RecordDraw(300u, 100u);
+  DebugMetrics_UpdatePacing(24.0f, 41.6f, 52.0f, 65.0f, 18.5f);
+  const auto dm_snap = DebugMetrics_GetSnapshot();
+  assert(dm_snap.verts == 300u && dm_snap.tris == 100u);
+  assert(DebugMetrics_FormatOverlayLine(dm_snap).find("V:") == 0u);
+  assert(DebugMetrics_FormatReportLine(dm_snap).find("[MC3DR_DEBUG]") == 0u);
+
+  // 50. Verify DynamicBufferArena alignment, wrap-around, and frame reset.
+  DynamicBufferArena arena(128u);
+  const auto a1 = arena.Allocate(48u, 16u);
+  const auto a2 = arena.Allocate(96u, 16u);
+  assert(a1.valid() && a2.valid() && a2.wrapped && arena.stats().wrap_count == 1u);
+  arena.ResetFrame();
+  assert(arena.stats().used_bytes == 0u);
+
+  // 51. Verify DecodeGrcTextureXenonBe + SetRexGluePresentObserver + VkReplayRecorder.
+  std::vector<uint8_t> tex_mem(0x100u, 0u);
+  write_be32(tex_mem, 0x10u + 28u, 0x50u);  // grcTextureXenon+28 -> D3DTexture at 0x50
+  write_be32(tex_mem, 0x50u + 0x1Cu + 4u, 0x00001000u);
+  write_be32(tex_mem, 0x50u + 0x1Cu + 8u, (63u << 0) | (63u << 13));  // 64x64
+  const GrcTextureInfo gti = DecodeGrcTextureXenonBe(tex_mem.data(), 0x100u, 0x10u);
+  assert(gti.valid && gti.fetch.width == 64u && gti.fetch.height == 64u);
+  assert(FormatTextureLogLine(gti).find("[TEX]") == 0u);
+  static uint32_t g_obs_count = 0u;
+  g_obs_count = 0u;
+  SetRexGluePresentObserver([]() { ++g_obs_count; });
+  MclaD3D9Vk_RexGlueOnPresent();
+  assert(g_obs_count == 1u);
+  SetRexGluePresentObserver(nullptr);
+  VkReplayRecorder rec;
+  const ExecutionStats rec_st = rec.RecordPlanDryRun(ui_plan);
+  assert(rec_st.batched_draws == ui_plan.batch_stats.output_draws);
+
+  std::cout << "d3d9_vk_test PASSED: all 51 suites green!"
             << " ic_entries=" << ic_count
             << " mc3dr_draws=" << hs.draws_recorded
             << " mc3dr_merged=" << hs.draws_merged

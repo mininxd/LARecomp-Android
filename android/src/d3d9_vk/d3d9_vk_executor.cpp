@@ -27,6 +27,35 @@ FrameExecutionPlan BuildFrameExecutionPlan(const D3D9CmdQueue& queue) {
   return plan;
 }
 
+ExecutionStats VkReplayRecorder::RecordPlanDryRun(const FrameExecutionPlan& plan) const {
+  ExecutionStats stats{};
+  stats.original_draws = plan.batch_stats.input_draws;
+  stats.batched_draws = plan.batch_stats.output_draws;
+  stats.merged_draws = plan.batch_stats.merged_draws;
+  stats.original_passes = plan.fg_stats.original_passes;
+  stats.active_passes = plan.fg_stats.active_passes;
+  stats.elided_passes = plan.fg_stats.elided_passes;
+  stats.elided_resolves = plan.fg_stats.elided_resolves;
+  stats.transient_depth_passes = plan.fg_stats.transient_depth_passes;
+  stats.dont_care_passes = plan.fg_stats.dont_care_load_passes;
+  for (const DrawCmd& c : plan.batched_cmds) {
+    switch (c.type) {
+      case CmdType::kBindPipeline:
+        ++stats.pipelines_bound;
+        break;
+      case CmdType::kDraw:
+      case CmdType::kDrawIndexed:
+        ++stats.replayed_draws;
+        stats.replayed_verts += c.u1;
+        stats.replayed_tris += c.u1 / 3u;
+        break;
+      default:
+        break;
+    }
+  }
+  return stats;
+}
+
 #ifdef D3D9_VK_HAS_VULKAN
 
 VkFrameExecutor::VkFrameExecutor(const VkDispatch* dispatch, VkRenderPassCache* rp_cache,

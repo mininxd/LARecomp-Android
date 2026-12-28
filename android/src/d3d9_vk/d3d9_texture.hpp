@@ -6,6 +6,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <string>
 
 #ifdef D3D9_VK_HAS_VULKAN
 #include <vulkan/vulkan.h>
@@ -172,6 +173,23 @@ uint32_t Tiled2DBlockOffset(uint32_t bx, uint32_t by, uint32_t pitch_blocks,
 // Untiles a 2D texture level into a tightly-packed linear destination buffer.
 void Untile2DLevel(const uint8_t* src, uint8_t* dst, uint32_t width_px, uint32_t height_px,
                    const TextureFormatInfo& info, XenosEndian endian);
+
+// High-level decoder for MCLA's grcTextureXenon object (reads D3DTexture* at +28, then
+// decodes its 6-dword Xenos GPUTEXTURE_FETCH_CONSTANT at +28/+32 depending on header layout).
+struct GrcTextureInfo {
+  uint32_t grc_tex_va = 0;
+  uint32_t d3d_tex_va = 0;
+  TextureFetchDesc fetch{};
+  TextureFormatInfo format_info{};
+  bool valid = false;
+  bool needs_bc_fallback = false;
+};
+
+GrcTextureInfo DecodeGrcTextureXenonBe(const uint8_t* guest_mem, uint32_t mem_size,
+                                       uint32_t grc_tex_va, uint32_t fetch_offset_in_d3d = 0x1Cu,
+                                       bool has_bc_compression = false);
+
+std::string FormatTextureLogLine(const GrcTextureInfo& info);
 
 #ifdef D3D9_VK_HAS_VULKAN
 VkSamplerAddressMode ToVkAddressMode(XenosClampMode mode);

@@ -6,8 +6,11 @@
 #include <vector>
 
 #include "d3d9_bcn_decode.hpp"
+#include "d3d9_debug_metrics.hpp"
 #include "d3d9_shader_cache.hpp"
+#include "d3d9_shader_telemetry.hpp"
 #include "d3d9_spirv_codec.hpp"
+#include "d3d9_tbdr_opt.hpp"
 
 #if defined(__ANDROID__)
 #include <android/log.h>
@@ -114,6 +117,7 @@ int MclaD3D9Vk_RexGlueShouldForceScaleOnly(uint32_t target_percent, uint32_t msa
   // TBDR mobile GPUs don't collapse from ~27 FPS down to ~1.35 FPS at 1280x720x4x.
   if (target_percent < 100u && msaa_samples >= 2u && surface_pitch >= 640u) {
     mcla::d3d9_vk::g_scale_only_forced.fetch_add(1u, std::memory_order_relaxed);
+    mcla::d3d9_vk::DebugMetrics_RecordScaleForced();
     return 1;
   }
   return 0;
@@ -123,14 +127,24 @@ void MclaD3D9Vk_RexGlueOnShaderTranslated(uint64_t shader_hash, uint8_t is_pixel
                                           const uint32_t* spirv_words, uint32_t word_count) {
   if (!spirv_words || word_count < 5u) return;
   const uint64_t count = mcla::d3d9_vk::g_shaders_captured.fetch_add(1u, std::memory_order_relaxed);
-  if (!mcla::d3d9_vk::ValidateSpirvBinary(spirv_words, word_count).valid) return;
+  const bool is_valid = mcla::d3d9_vk::ValidateSpirvBinary(spirv_words, word_count).valid;
+  if (!is_valid) {
+    mcla::d3d9_vk::GetGlobalShaderTelemetryLog().RecordShader(
+        shader_hash, is_pixel != 0u, false, word_count * 4u, 0u, false);
+    mcla::d3d9_vk::DebugMetrics_RecordShader(false, word_count * 4u, 0u);
+    return;
+  }
   mcla::d3d9_vk::g_shaders_valid_spirv.fetch_add(1u, std::memory_order_relaxed);
 
   // Measure real MSPV compression ratio on the first 128 unique live shaders without wasting CPU.
+  uint64_t raw_b = word_count * 4u;
+  uint64_t comp_b = 0u;
   if (count < 128u) {
     std::vector<uint8_t> comp;
     mcla::d3d9_vk::SpirvCodecStats stats{};
     if (mcla::d3d9_vk::CompressSpirvWords(spirv_words, word_count, comp, &stats) && stats.valid) {
+      raw_b = stats.raw_bytes;
+      comp_b = stats.compressed_bytes;
       mcla::d3d9_vk::g_spirv_raw_bytes.fetch_add(stats.raw_bytes, std::memory_order_relaxed);
       mcla::d3d9_vk::g_spirv_mspv_bytes.fetch_add(stats.compressed_bytes,
                                                   std::memory_order_relaxed);
@@ -142,12 +156,16 @@ void MclaD3D9Vk_RexGlueOnShaderTranslated(uint64_t shader_hash, uint8_t is_pixel
     std::vector<uint32_t> copy(spirv_words, spirv_words + word_count);
     mcla::d3d9_vk::g_live_shader_cache.Insert(key, std::move(copy));
   }
+  mcla::d3d9_vk::GetGlobalShaderTelemetryLog().RecordShader(
+      shader_hash, is_pixel != 0u, true, static_cast<uint32_t>(raw_b),
+      static_cast<uint32_t>(comp_b), false);
+  mcla::d3d9_vk::DebugMetrics_RecordShader(true, raw_b, comp_b);
 }
 
 void MclaD3D9Vk_RexGlueOnDraw(uint64_t vs_hash, uint64_t ps_hash, uint32_t /*rt0_fmt*/,
                               uint32_t /*depth_fmt*/, uint32_t width, uint32_t height,
                               uint32_t msaa_samples, uint32_t /*prim_type*/,
-                              uint32_t /*vert_count*/, uint32_t /*used_tex_mask*/) {
+                              uint32_t vert_count, uint32_t /*used_tex_mask*/) {
   mcla::d3d9_vk::g_total_draws.fetch_add(1u, std::memory_order_relaxed);
   if (msaa_samples >= 4u) {
     mcla::d3d9_vk::g_msaa4_draws.fetch_add(1u, std::memory_order_relaxed);
@@ -157,15 +175,22 @@ void MclaD3D9Vk_RexGlueOnDraw(uint64_t vs_hash, uint64_t ps_hash, uint32_t /*rt0
   mcla::d3d9_vk::g_last_width.store(width, std::memory_order_relaxed);
   mcla::d3d9_vk::g_last_height.store(height, std::memory_order_relaxed);
   mcla::d3d9_vk::g_last_msaa.store(msaa_samples ? msaa_samples : 1u, std::memory_order_relaxed);
+  static const mcla::d3d9_vk::PipelineSeedRegistry kSeeds;
+  if (kSeeds.IsKnownPlaceholderPair(vs_hash, ps_hash)) {
+    mcla::d3d9_vk::DebugMetrics_RecordPlaceholderSkip();
+  }
+  mcla::d3d9_vk::DebugMetrics_RecordDraw(vert_count, vert_count / 3u);
 }
 
 void MclaD3D9Vk_RexGlueOnResolve(uint32_t /*dest_guest_addr*/, uint32_t /*width*/,
                                  uint32_t /*height*/) {
   mcla::d3d9_vk::g_resolves.fetch_add(1u, std::memory_order_relaxed);
+  mcla::d3d9_vk::DebugMetrics_RecordResolve();
 }
 
 void MclaD3D9Vk_RexGlueOnPresent() {
   const uint64_t p = mcla::d3d9_vk::g_presents.fetch_add(1u, std::memory_order_relaxed) + 1u;
+  mcla::d3d9_vk::DebugMetrics_RecordPresent();
   if (auto obs = mcla::d3d9_vk::g_present_observer.load(std::memory_order_acquire)) {
     obs();
   }

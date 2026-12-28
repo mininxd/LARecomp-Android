@@ -2,9 +2,54 @@
 
 #include <cstring>
 
+#include "d3d9_debug_metrics.hpp"
 #include "d3d9_types.hpp"
 
 namespace mcla::d3d9_vk {
+
+namespace {
+
+D3D9PrimitiveType ResolveMc3drPrimType(uint32_t raw_prim) {
+  switch (raw_prim) {
+    case 1u:
+      return D3D9PrimitiveType::kPointList;
+    case 2u:
+      return D3D9PrimitiveType::kLineList;
+    case 3u:
+      return D3D9PrimitiveType::kLineStrip;
+    case 4u:
+      return D3D9PrimitiveType::kTriangleList;
+    case 5u:
+      return D3D9PrimitiveType::kTriangleFan;
+    case 6u:
+      return D3D9PrimitiveType::kTriangleStrip;
+    case 8u:
+      return D3D9PrimitiveType::kRectangleList;
+    case 13u:
+      return D3D9PrimitiveType::kQuadList;
+    case 14u:
+      return D3D9PrimitiveType::kQuadStrip;
+    default:
+      return D3D9PrimitiveType::kTriangleList;
+  }
+}
+
+uint64_t ComputeTriangleEstimate(D3D9PrimitiveType prim, uint32_t prim_count) {
+  switch (prim) {
+    case D3D9PrimitiveType::kTriangleList:
+    case D3D9PrimitiveType::kTriangleStrip:
+    case D3D9PrimitiveType::kTriangleFan:
+    case D3D9PrimitiveType::kRectangleList:
+      return prim_count;
+    case D3D9PrimitiveType::kQuadList:
+    case D3D9PrimitiveType::kQuadStrip:
+      return static_cast<uint64_t>(prim_count) * 2u;
+    default:
+      return 0u;
+  }
+}
+
+}  // namespace
 
 Mc3drGrcDeviceHle::Mc3drGrcDeviceHle() {
   pending_.cmds.reserve(kBatchCommands);
@@ -104,6 +149,8 @@ void Mc3drGrcDeviceHle::OnSetVertexDecl(const GuestMemoryView& /*mem*/, uint32_t
   }
   cached_decl_va_ = grc_decl_va;
   dirty_mask_ |= kMc3drDirtyVertexDecl;
+  vdecl_switches_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordVdeclSwitch();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kSetVertexDecl;
   c.a = grc_decl_va;
@@ -118,6 +165,8 @@ void Mc3drGrcDeviceHle::OnSetRenderTarget(uint32_t index, uint32_t surf_va,
   }
   if (index == 0u) cached_rt0_va_ = surf_va;
   dirty_mask_ |= kMc3drDirtyRenderTarget;
+  rt_switches_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordRtSwitch();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kSetRenderTarget;
   c.a = index;
@@ -136,6 +185,8 @@ void Mc3drGrcDeviceHle::OnSetDepthStencil(uint32_t surf_va, uint32_t width,
   }
   cached_ds_va_ = surf_va;
   dirty_mask_ |= kMc3drDirtyRenderTarget;
+  ds_switches_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordDsSwitch();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kSetDepthStencil;
   c.a = surf_va;
@@ -166,6 +217,7 @@ void Mc3drGrcDeviceHle::OnUploadGlobalConstants(const GuestMemoryView& mem, uint
   }
   dirty_mask_ |= kMc3drDirtyVsc | (mirror_to_ps ? kMc3drDirtyPsc : 0u);
   constant_uploads_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordConstUpload();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kUploadConstants;
   c.a = 0u;
@@ -176,6 +228,8 @@ void Mc3drGrcDeviceHle::OnUploadGlobalConstants(const GuestMemoryView& mem, uint
 
 void Mc3drGrcDeviceHle::OnClear(uint32_t flags, uint32_t color, int32_t x, int32_t y,
                                 uint32_t w, uint32_t h, float z, uint32_t stencil) {
+  clear_calls_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordClear();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kClear;
   c.a = flags;
@@ -195,6 +249,8 @@ void Mc3drGrcDeviceHle::OnSetTexture(uint32_t slot, uint32_t grc_tex_va) {
   }
   cached_tex_[slot] = grc_tex_va;
   dirty_mask_ |= kMc3drDirtyTextures;
+  tex_binds_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordTexBind();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kSetTexture;
   c.a = slot;
@@ -204,10 +260,16 @@ void Mc3drGrcDeviceHle::OnSetTexture(uint32_t slot, uint32_t grc_tex_va) {
 
 void Mc3drGrcDeviceHle::OnDrawPrimitive(const GuestMemoryView& /*mem*/, uint32_t grc_prim,
                                         uint32_t start_vtx, uint32_t prim_count) {
+  const D3D9PrimitiveType pt = ResolveMc3drPrimType(grc_prim);
+  const uint32_t vcnt = ComputePrimVertexCount(pt, prim_count);
+  const uint64_t tcnt = ComputeTriangleEstimate(pt, prim_count);
   draws_recorded_.fetch_add(1u, std::memory_order_relaxed);
+  total_vertices_.fetch_add(vcnt, std::memory_order_relaxed);
+  total_triangles_.fetch_add(tcnt, std::memory_order_relaxed);
+  DebugMetrics_RecordDraw(vcnt, tcnt);
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kDraw;
-  c.a = grc_prim;
+  c.a = static_cast<uint32_t>(pt);
   c.b = start_vtx;
   c.c = prim_count;
   PushCmd(c);
@@ -215,10 +277,16 @@ void Mc3drGrcDeviceHle::OnDrawPrimitive(const GuestMemoryView& /*mem*/, uint32_t
 
 void Mc3drGrcDeviceHle::OnDrawIndexedPrimitive(const GuestMemoryView& /*mem*/, uint32_t grc_prim,
                                                uint32_t start_idx, uint32_t prim_count) {
+  const D3D9PrimitiveType pt = ResolveMc3drPrimType(grc_prim);
+  const uint32_t icnt = ComputePrimVertexCount(pt, prim_count);
+  const uint64_t tcnt = ComputeTriangleEstimate(pt, prim_count);
   draws_recorded_.fetch_add(1u, std::memory_order_relaxed);
+  total_vertices_.fetch_add(icnt, std::memory_order_relaxed);
+  total_triangles_.fetch_add(tcnt, std::memory_order_relaxed);
+  DebugMetrics_RecordDraw(icnt, tcnt);
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kDrawIndexed;
-  c.a = grc_prim;
+  c.a = static_cast<uint32_t>(pt);
   c.b = start_idx;
   c.c = prim_count;
   PushCmd(c);
@@ -226,6 +294,9 @@ void Mc3drGrcDeviceHle::OnDrawIndexedPrimitive(const GuestMemoryView& /*mem*/, u
 
 void Mc3drGrcDeviceHle::OnBeginVerticesQuad(uint32_t prim, uint32_t vert_count, uint32_t stride) {
   draws_recorded_.fetch_add(1u, std::memory_order_relaxed);
+  total_vertices_.fetch_add(vert_count, std::memory_order_relaxed);
+  total_triangles_.fetch_add(vert_count / 3u, std::memory_order_relaxed);
+  DebugMetrics_RecordDraw(vert_count, vert_count / 3u);
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kDrawImmediateQuad;
   c.a = prim;
@@ -235,6 +306,8 @@ void Mc3drGrcDeviceHle::OnBeginVerticesQuad(uint32_t prim, uint32_t vert_count, 
 }
 
 void Mc3drGrcDeviceHle::OnBeginTiling() {
+  tiling_regions_.fetch_add(1u, std::memory_order_relaxed);
+  DebugMetrics_RecordTiling();
   Mc3drCmd c{};
   c.op = Mc3drCmdOp::kBeginTiling;
   PushCmd(c);
@@ -344,15 +417,16 @@ void Mc3drGrcDeviceHle::ExecuteBatch(Mc3drBatch& batch) {
         rt_queue_.Clear(cp);
         break;
       }
-      case Mc3drCmdOp::kDraw:
-        rt_queue_.DrawPrimitive(D3D9PrimitiveType::kTriangleList, c.b,
-                                ComputePrimVertexCount(D3D9PrimitiveType::kTriangleList, c.c));
+      case Mc3drCmdOp::kDraw: {
+        const D3D9PrimitiveType pt = ResolveMc3drPrimType(c.a);
+        rt_queue_.DrawPrimitive(pt, c.b, ComputePrimVertexCount(pt, c.c));
         break;
-      case Mc3drCmdOp::kDrawIndexed:
-        rt_queue_.DrawIndexedPrimitive(
-            D3D9PrimitiveType::kTriangleList, 0, c.b,
-            ComputePrimVertexCount(D3D9PrimitiveType::kTriangleList, c.c));
+      }
+      case Mc3drCmdOp::kDrawIndexed: {
+        const D3D9PrimitiveType pt = ResolveMc3drPrimType(c.a);
+        rt_queue_.DrawIndexedPrimitive(pt, 0, c.b, ComputePrimVertexCount(pt, c.c));
         break;
+      }
       case Mc3drCmdOp::kDrawImmediateQuad:
         rt_queue_.DrawPrimitive(D3D9PrimitiveType::kTriangleList, 0u, c.b);
         break;
@@ -366,6 +440,7 @@ void Mc3drGrcDeviceHle::ExecuteBatch(Mc3drBatch& batch) {
         const FrameExecutionPlan plan = BuildFrameExecutionPlan(rt_queue_);
         draws_merged_.fetch_add(plan.batch_stats.merged_draws, std::memory_order_relaxed);
         passes_elided_.fetch_add(plan.fg_stats.elided_passes, std::memory_order_relaxed);
+        DebugMetrics_RecordBatch(plan.batch_stats.merged_draws, plan.fg_stats.elided_passes, 0u);
         rt_queue_.Reset();
         break;
       }
@@ -382,10 +457,18 @@ Mc3drHleStats Mc3drGrcDeviceHle::GetStats() const {
   s.batches_executed = batches_executed_.load(std::memory_order_relaxed);
   s.commands_executed = commands_executed_.load(std::memory_order_relaxed);
   s.draws_recorded = draws_recorded_.load(std::memory_order_relaxed);
+  s.total_vertices = total_vertices_.load(std::memory_order_relaxed);
+  s.total_triangles = total_triangles_.load(std::memory_order_relaxed);
   s.draws_merged = draws_merged_.load(std::memory_order_relaxed);
   s.passes_elided = passes_elided_.load(std::memory_order_relaxed);
   s.dirty_skips = dirty_skips_.load(std::memory_order_relaxed);
   s.constant_uploads = constant_uploads_.load(std::memory_order_relaxed);
+  s.rt_switches = rt_switches_.load(std::memory_order_relaxed);
+  s.ds_switches = ds_switches_.load(std::memory_order_relaxed);
+  s.vdecl_switches = vdecl_switches_.load(std::memory_order_relaxed);
+  s.tex_binds = tex_binds_.load(std::memory_order_relaxed);
+  s.clear_calls = clear_calls_.load(std::memory_order_relaxed);
+  s.tiling_regions = tiling_regions_.load(std::memory_order_relaxed);
   s.frames_presented = frames_presented_.load(std::memory_order_relaxed);
   std::lock_guard<std::mutex> lock(mu_);
   s.completed_batch_id = completed_batch_id_;

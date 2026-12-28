@@ -48,6 +48,7 @@ enum class InterceptRole : uint8_t {
   kBeginFrameLock,
   kSwapCachedShaderOrIb,
   kBeginVerticesImmediate,
+  kDeviceMethodVerified,
 };
 
 struct InterceptEntry {

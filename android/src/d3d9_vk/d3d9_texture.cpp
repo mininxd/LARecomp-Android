@@ -1,6 +1,7 @@
 #include "d3d9_texture.hpp"
 
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 
 #include "d3d9_types.hpp"
@@ -240,6 +241,42 @@ void Untile2DLevel(const uint8_t* src, uint8_t* dst, uint32_t width_px, uint32_t
     }
   }
   ApplyXenosEndianSwap(dst, size_t(blocks_x) * size_t(blocks_y) * bpb, endian);
+}
+
+GrcTextureInfo DecodeGrcTextureXenonBe(const uint8_t* guest_mem, uint32_t mem_size,
+                                       uint32_t grc_tex_va, uint32_t fetch_offset_in_d3d,
+                                       bool has_bc_compression) {
+  GrcTextureInfo out{};
+  out.grc_tex_va = grc_tex_va;
+  if (!guest_mem || grc_tex_va == 0u || uint64_t(grc_tex_va) + 32u > mem_size) {
+    return out;
+  }
+  const uint8_t* gp = guest_mem + grc_tex_va + 28u;
+  const uint32_t d3d_va = (uint32_t(gp[0]) << 24) | (uint32_t(gp[1]) << 16) |
+                          (uint32_t(gp[2]) << 8) | uint32_t(gp[3]);
+  out.d3d_tex_va = d3d_va;
+  if (d3d_va == 0u || uint64_t(d3d_va) + fetch_offset_in_d3d + 24u > mem_size) {
+    return out;
+  }
+  out.fetch = DecodeTextureFetchBe(guest_mem, mem_size, d3d_va + fetch_offset_in_d3d);
+  out.format_info = GetTextureFormatInfo(out.fetch.format);
+  out.needs_bc_fallback = out.format_info.is_compressed && !has_bc_compression;
+  out.valid = (out.fetch.width > 0u && out.fetch.height > 0u);
+  return out;
+}
+
+std::string FormatTextureLogLine(const GrcTextureInfo& info) {
+  char buf[256]{};
+  std::snprintf(
+      buf, sizeof(buf),
+      "[TEX] grc=%08X d3d=%08X base=%08X fmt=%s %ux%ux%u pitch=%u mips=%u..%u "
+      "tiled=%d bc_fallback=%d valid=%d",
+      info.grc_tex_va, info.d3d_tex_va, info.fetch.base_addr,
+      info.format_info.name ? info.format_info.name : "unknown",
+      info.fetch.width, info.fetch.height, info.fetch.depth, info.fetch.pitch,
+      info.fetch.min_mip, info.fetch.max_mip,
+      info.fetch.tiled ? 1 : 0, info.needs_bc_fallback ? 1 : 0, info.valid ? 1 : 0);
+  return std::string(buf);
 }
 
 #ifdef D3D9_VK_HAS_VULKAN

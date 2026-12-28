@@ -163,4 +163,38 @@ void BufferContentCache::Clear() {
   stats_.cached_entries = 0;
 }
 
+DynamicBufferArena::DynamicBufferArena(uint32_t capacity_bytes)
+    : storage_(capacity_bytes ? capacity_bytes : 4096u, 0u) {
+  stats_.capacity_bytes = static_cast<uint32_t>(storage_.size());
+}
+
+DynamicArenaAllocation DynamicBufferArena::Allocate(uint32_t byte_size, uint32_t alignment) {
+  DynamicArenaAllocation out{};
+  if (byte_size == 0u || byte_size > stats_.capacity_bytes) return out;
+  const uint32_t align = alignment ? alignment : 1u;
+  const uint32_t mask = align - 1u;
+  uint32_t aligned = (head_ + mask) & ~mask;
+  if (aligned + byte_size > stats_.capacity_bytes) {
+    aligned = 0u;
+    out.wrapped = true;
+    ++stats_.wrap_count;
+  }
+  out.offset = aligned;
+  out.size = byte_size;
+  out.ptr = storage_.data() + aligned;
+  head_ = aligned + byte_size;
+  stats_.used_bytes = head_;
+  if (head_ > stats_.peak_bytes) {
+    stats_.peak_bytes = head_;
+  }
+  stats_.total_allocated_bytes += byte_size;
+  ++stats_.alloc_count;
+  return out;
+}
+
+void DynamicBufferArena::ResetFrame() {
+  head_ = 0u;
+  stats_.used_bytes = 0u;
+}
+
 }  // namespace mcla::d3d9_vk

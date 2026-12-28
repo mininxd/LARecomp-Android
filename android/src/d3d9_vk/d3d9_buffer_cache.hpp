@@ -66,4 +66,36 @@ class BufferContentCache {
   BufferCacheStats stats_{};
 };
 
+// Dynamic bump-allocating VB/IB ring arena for BeginVerticesQuad, UP draws, and particles.
+struct DynamicArenaAllocation {
+  uint32_t offset = 0;
+  uint32_t size = 0;
+  uint8_t* ptr = nullptr;
+  bool wrapped = false;
+  bool valid() const { return ptr != nullptr; }
+};
+
+struct DynamicArenaStats {
+  uint32_t capacity_bytes = 0;
+  uint32_t used_bytes = 0;
+  uint32_t peak_bytes = 0;
+  uint64_t total_allocated_bytes = 0;
+  uint64_t alloc_count = 0;
+  uint64_t wrap_count = 0;
+};
+
+class DynamicBufferArena {
+ public:
+  explicit DynamicBufferArena(uint32_t capacity_bytes = 4u * 1024u * 1024u);
+
+  DynamicArenaAllocation Allocate(uint32_t byte_size, uint32_t alignment = 16u);
+  void ResetFrame();
+  const DynamicArenaStats& stats() const { return stats_; }
+
+ private:
+  std::vector<uint8_t> storage_;
+  uint32_t head_ = 0;
+  DynamicArenaStats stats_{};
+};
+
 }  // namespace mcla::d3d9_vk

@@ -29,6 +29,15 @@ struct ExecutionStats {
   uint32_t transient_depth_passes = 0;
   uint32_t dont_care_passes = 0;
   uint64_t replayed_draws = 0;
+  uint64_t replayed_verts = 0;
+  uint64_t replayed_tris = 0;
+  uint64_t pipelines_bound = 0;
+};
+
+// Host-portable secondary command-buffer replay harness (dry-run & live Vulkan stats).
+class VkReplayRecorder {
+ public:
+  ExecutionStats RecordPlanDryRun(const FrameExecutionPlan& plan) const;
 };
 
 struct FrameExecutionPlan {

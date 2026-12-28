@@ -3,6 +3,7 @@
 #ifdef __ANDROID__
 
 #include "android_log.h"
+#include "d3d9_vk/d3d9_debug_metrics.hpp"
 #include "fps_counter.h"
 #include "vulkan_perf_counters.h"
 
@@ -31,6 +32,8 @@ REXCVAR_DEFINE_BOOL(mcla_fps_log, true, "MCLA",
                     "Log host-present FPS and interval percentiles every five seconds");
 REXCVAR_DEFINE_BOOL(mcla_fps_continuous_ui, false, "MCLA",
                     "Repaint UI at display refresh even between guest frames (off saves mobile GPU present overhead)");
+REXCVAR_DEFINE_BOOL(mcla_debug_overlay, true, "MCLA",
+                    "Show mc3dr-style debug metrics (verts, tris, draws, batches, shaders) in FPS overlay");
 
 namespace mcla {
 bool ConsumeRenderPhaseSummary(std::string& out);
@@ -239,6 +242,9 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       cpu_pct_ = perf_.SampleCpuPercent();
       gpu_pct_ = perf_.SampleGpuPercent();
       gpu_vulkan_ms_ = perf_.SampleGpuVulkanMs(counters);
+      mcla::d3d9_vk::DebugMetrics_UpdatePacing(
+          static_cast<float>(disp_fps), static_cast<float>(disp_ms),
+          static_cast<float>(p95_), cpu_pct_, gpu_vulkan_ms_);
       char gpu_reading[32];
       if (gpu_pct_ >= 0.0f) {
         std::snprintf(gpu_reading, sizeof(gpu_reading), "%.0f%%", gpu_pct_);
@@ -386,6 +392,31 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         if (ConsumeRenderPhaseSummary(phase_summary)) {
           mcla::logx::WriteDriver("INFO", "PHASES", "%s", phase_summary.c_str());
         }
+        {
+          const auto dsnap = mcla::d3d9_vk::DebugMetrics_GetSnapshot();
+          const std::string dline = mcla::d3d9_vk::DebugMetrics_FormatReportLine(dsnap);
+          if (std::FILE* ffp = std::fopen("/sdcard/mcla/frame_logs.txt", "a")) {
+            std::fprintf(ffp,
+                         "fps=%.2f p50=%.2fms p95=%.2fms cpu=%.0f%% draws=%llu verts=%llu tris=%llu "
+                         "rp=%llu dontcare=%llu resolves=%llu pskip=%llu shm_kb=%llu/%llu hot=%llu\n",
+                         fps_, p50_, p95_, cpu_pct_,
+                         static_cast<unsigned long long>(delta.draws),
+                         static_cast<unsigned long long>(dsnap.verts),
+                         static_cast<unsigned long long>(dsnap.tris),
+                         static_cast<unsigned long long>(delta.render_passes),
+                         static_cast<unsigned long long>(delta.rp_load_dont_care),
+                         static_cast<unsigned long long>(delta.resolves),
+                         static_cast<unsigned long long>(delta.placeholder_skips),
+                         static_cast<unsigned long long>(delta.shm_uploaded_bytes >> 10),
+                         static_cast<unsigned long long>(delta.shm_hot_uploaded_bytes >> 10),
+                         static_cast<unsigned long long>(delta.shm_hot_pages));
+            std::fclose(ffp);
+          }
+          if (std::FILE* dfp = std::fopen("/sdcard/mcla/debug_metrics.txt", "w")) {
+            std::fprintf(dfp, "%s\n", dline.c_str());
+            std::fclose(dfp);
+          }
+        }
         if (game.samples > 0 && (game.fps < 12.0 || game.p95_ms > 150.0)) {
           const mcla::logx::ObjSeverity psev =
               (game.fps < 5.0 || game.p95_ms > 350.0) ? mcla::logx::ObjSeverity::Error
@@ -428,17 +459,39 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
         std::snprintf(res_reading, sizeof(res_reading), "N/A");
       }
       const char* gpu_overlay_label = gpu_pct_ >= 0.0f ? "GPU" : "GPU queue avg/submission";
-      char text[192];
+      const bool show_debug = REXCVAR_GET(mcla_debug_overlay);
+      const std::string debug_line =
+          show_debug ? mcla::d3d9_vk::DebugMetrics_FormatOverlayLine(
+                           mcla::d3d9_vk::DebugMetrics_GetSnapshot())
+                     : std::string();
+      char text[384];
       if (have_scene_resolution) {
-        std::snprintf(text, sizeof(text),
-                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: %ux%u, output %ux%u (%s)",
-                      fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading,
-                      counters_.scene_render_width, counters_.scene_render_height,
-                      counters_.scene_output_width, counters_.scene_output_height, res_reading);
+        if (show_debug) {
+          std::snprintf(text, sizeof(text),
+                        "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\n"
+                        "Scene: %ux%u, output %ux%u (%s)\n%s",
+                        fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading,
+                        counters_.scene_render_width, counters_.scene_render_height,
+                        counters_.scene_output_width, counters_.scene_output_height, res_reading,
+                        debug_line.c_str());
+        } else {
+          std::snprintf(text, sizeof(text),
+                        "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: %ux%u, output %ux%u (%s)",
+                        fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading,
+                        counters_.scene_render_width, counters_.scene_render_height,
+                        counters_.scene_output_width, counters_.scene_output_height, res_reading);
+        }
       } else {
-        std::snprintf(text, sizeof(text),
-                      "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: N/A",
-                      fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading);
+        if (show_debug) {
+          std::snprintf(text, sizeof(text),
+                        "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: N/A\n%s",
+                        fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading,
+                        debug_line.c_str());
+        } else {
+          std::snprintf(text, sizeof(text),
+                        "FPS: %d (%.1f ms)  |  CPU: %d%%  |  %s: %s\nScene: N/A",
+                        fps_i, disp_ms, cpu_i, gpu_overlay_label, gpu_reading);
+        }
       }
 
       // Copy mc3dr DisplayLogsOverlay top-right dark rounded pill styling.

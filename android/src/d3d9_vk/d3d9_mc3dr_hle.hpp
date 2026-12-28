@@ -77,10 +77,18 @@ struct Mc3drHleStats {
   uint64_t batches_executed = 0;
   uint64_t commands_executed = 0;
   uint64_t draws_recorded = 0;
+  uint64_t total_vertices = 0;
+  uint64_t total_triangles = 0;
   uint64_t draws_merged = 0;
   uint64_t passes_elided = 0;
   uint64_t dirty_skips = 0;
   uint64_t constant_uploads = 0;
+  uint64_t rt_switches = 0;
+  uint64_t ds_switches = 0;
+  uint64_t vdecl_switches = 0;
+  uint64_t tex_binds = 0;
+  uint64_t clear_calls = 0;
+  uint64_t tiling_regions = 0;
   uint64_t frames_presented = 0;
   uint64_t completed_batch_id = 0;
 };
@@ -157,10 +165,18 @@ class Mc3drGrcDeviceHle {
   std::atomic<uint64_t> batches_executed_{0};
   std::atomic<uint64_t> commands_executed_{0};
   std::atomic<uint64_t> draws_recorded_{0};
+  std::atomic<uint64_t> total_vertices_{0};
+  std::atomic<uint64_t> total_triangles_{0};
   std::atomic<uint64_t> draws_merged_{0};
   std::atomic<uint64_t> passes_elided_{0};
   std::atomic<uint64_t> dirty_skips_{0};
   std::atomic<uint64_t> constant_uploads_{0};
+  std::atomic<uint64_t> rt_switches_{0};
+  std::atomic<uint64_t> ds_switches_{0};
+  std::atomic<uint64_t> vdecl_switches_{0};
+  std::atomic<uint64_t> tex_binds_{0};
+  std::atomic<uint64_t> clear_calls_{0};
+  std::atomic<uint64_t> tiling_regions_{0};
   std::atomic<uint64_t> frames_presented_{0};
 };
 

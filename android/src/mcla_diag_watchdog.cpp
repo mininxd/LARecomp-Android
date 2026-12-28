@@ -6,8 +6,10 @@
 
 #if defined(__ANDROID__)
 
+#include "d3d9_vk/d3d9_debug_metrics.hpp"
 #include "d3d9_vk/d3d9_log_detector.hpp"
 #include "d3d9_vk/d3d9_rexglue_bridge.hpp"
+#include "d3d9_vk/d3d9_shader_telemetry.hpp"
 
 #include <android/log.h>
 #include <dlfcn.h>
@@ -29,6 +31,9 @@ namespace {
 constexpr const char* kWatchdogLogPath = "/sdcard/mcla/diag_watchdog.txt";
 constexpr const char* kDriverLogPath = "/sdcard/mcla/driver_log.txt";
 constexpr const char* kAppLogPath = "/sdcard/mcla/app_logs.txt";
+constexpr const char* kShaderLogPath = "/sdcard/mcla/shader_logs.txt";
+constexpr const char* kDebugMetricsPath = "/sdcard/mcla/debug_metrics.txt";
+constexpr const char* kTexLogPath = "/sdcard/mcla/tex_logs.txt";
 
 std::atomic<bool> g_started{false};
 std::atomic<bool> g_rex_bound{false};
@@ -204,11 +209,36 @@ void WatchdogLoop() {
         bline += bridge_buf;
         AppendWatchdogLine(bline);
       }
-      char shadow_buf[320];
+      char shadow_buf[384];
       if (MclaMc3drShadow_FormatSummary(shadow_buf, sizeof(shadow_buf)) > 0u) {
         std::string sline = "[DIAG_WATCHDOG] [INFO] ";
         sline += shadow_buf;
         AppendWatchdogLine(sline);
+      }
+      // Flush persistent shader_logs.txt, debug_metrics.txt, and tex_logs.txt snapshots.
+      auto& shader_log = mcla::d3d9_vk::GetGlobalShaderTelemetryLog();
+      shader_log.FlushToFile(kShaderLogPath);
+      AppendWatchdogLine("[DIAG_WATCHDOG] [INFO] " + shader_log.FormatSummary());
+      const std::string debug_line =
+          mcla::d3d9_vk::DebugMetrics_FormatReportLine(mcla::d3d9_vk::DebugMetrics_GetSnapshot());
+      if (std::FILE* dfp = std::fopen(kDebugMetricsPath, "w")) {
+        std::fprintf(dfp, "%s\n", debug_line.c_str());
+        std::fclose(dfp);
+      }
+      AppendWatchdogLine("[DIAG_WATCHDOG] [INFO] " + debug_line);
+      if (std::FILE* tfp = std::fopen(kTexLogPath, "w")) {
+        std::fprintf(tfp,
+                     "# MCLA Texture Telemetry (tex_logs.txt)\n"
+                     "# veh_tex_clears=%llu bcn_fallbacks=%llu\n",
+                     static_cast<unsigned long long>(report.total_vehicle_tex_clears),
+                     static_cast<unsigned long long>(report.total_bcn_fallbacks));
+        for (const auto& f : report.findings) {
+          if (f.kind == mcla::d3d9_vk::AnomalyKind::kVehicleTextureCleared ||
+              f.kind == mcla::d3d9_vk::AnomalyKind::kBcnSoftwareDecodePressure) {
+            std::fprintf(tfp, "%s\n", mcla::d3d9_vk::FormatAnomalyFinding(f).c_str());
+          }
+        }
+        std::fclose(tfp);
       }
     }
   }
