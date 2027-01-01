@@ -80,11 +80,18 @@ if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES AND
     set(_rexglue_need_codegen OFF)
 endif()
 
+if(MCLA_XEXRECOMP)
+    set(_rexglue_need_codegen OFF)
+    include("${CMAKE_CURRENT_LIST_DIR}/xexrecomp_android.cmake")
+endif()
+
 # Configure a rexglue target with SDK libraries and platform settings.
 # Call after add_executable() in your CMakeLists.txt.
 # Usage: rexglue_setup_target(<target> [GPU_PLUGINS xenos])
 macro(rexglue_setup_target target_name)
-    if(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
+    if(MCLA_XEXRECOMP)
+        mcla_setup_xexrecomp(${target_name})
+    elseif(REXGLUE_ENTRYPOINT_GENERATED_SOURCES)
         add_library(${target_name}_recomp OBJECT
             ${REXGLUE_ENTRYPOINT_GENERATED_SOURCES})
         target_include_directories(${target_name}_recomp PRIVATE

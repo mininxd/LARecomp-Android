@@ -155,3 +155,7 @@ android/local.properties
 # Android APKs are delivered as GitHub Actions artifacts.
 MCLA-arm64.apk
 MCLA-arm64.apk.gpg
+
+# Xbox360XEXRecomp migration and reproducible host tooling.
+!tools/xex/
+tools/xex/__pycache__/

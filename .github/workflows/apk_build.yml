@@ -1,8 +1,8 @@
-name: MCLA Android APK
+name: MCLA XEXRecomp Android APK
 
 on:
   push:
-    branches: [main]
+    branches: [main, xexrecomp-android]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
@@ -17,7 +17,7 @@ concurrency:
 
 jobs:
   apk:
-    name: Build MCLA for Android ARM64
+    name: Build MCLA XEXRecomp CPU for Android ARM64
     runs-on: ubuntu-latest
     timeout-minutes: 360
     env:
@@ -129,7 +129,7 @@ jobs:
           chmod +x gradlew
           ./gradlew assembleRelease --no-daemon \
             -PversionCode="${{ github.run_number }}" \
-            -PversionName="0.1.${{ github.run_number }}"
+            -PversionName="0.2.${{ github.run_number }}-xex-cpu"
           cp app/build/outputs/apk/release/app-release.apk ../MCLA-arm64.apk
 
       - name: Verify APK alignment and signature
@@ -147,34 +147,3 @@ jobs:
           path: MCLA-arm64.apk
           if-no-files-found: error
           retention-days: 14
-
-      - name: Report successful build to Discord
-        if: success()
-        env:
-          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK }}
-          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
-          COMMIT_SHA: ${{ github.sha }}
-          BRANCH_NAME: ${{ github.ref_name }}
-          RUN_NUMBER: ${{ github.run_number }}
-        run: |
-          set -euo pipefail
-          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
-            echo "DISCORD_WEBHOOK secret is not configured; skipping notification."
-            exit 0
-          fi
-          NOTE="$(git show -s --format=%s "$COMMIT_SHA")"
-          export NOTE RUN_URL COMMIT_SHORT="${COMMIT_SHA:0:7}"
-          python3 - <<'PY' > "$RUNNER_TEMP/discord_payload.json"
-          import json, os
-          content = (
-              f"### MCLA-Android • Build #{os.environ['RUN_NUMBER']}\n"
-              f"- **Commit:** `{os.environ['COMMIT_SHORT']}` (`{os.environ['BRANCH_NAME']}`)\n"
-              f"- **Note:** {os.environ['NOTE']}\n"
-              f"- **Link:** [Build run and APK artifact]({os.environ['RUN_URL']})"
-          )
-          print(json.dumps({"content": content}))
-          PY
-          curl --fail --silent --show-error --max-time 30 \
-            -H "Content-Type: application/json" \
-            --data-binary @"$RUNNER_TEMP/discord_payload.json" \
-            "$DISCORD_WEBHOOK_URL" || echo "::warning::Discord notification failed."

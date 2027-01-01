@@ -1,0 +1,13 @@
+{
+  "functions": 30270,
+  "hooks": 97,
+  "hook_locations": 98,
+  "native_overrides": 47,
+  "native_imports": 246,
+  "image_sha1": "03e5e2c6a5666edc79bd3b230ffaa5fcc03ef7e6",
+  "recompiler": "Xbox360XEXRecomp",
+  "android_services": "ReXGlue 0.10.0",
+  "sdk_commit": "e15b096deae9c13d4ad3388eed8aa1fa9a960d0b",
+  "runtime_port_complete": false,
+  "gameplay_verified": false
+}

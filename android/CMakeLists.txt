@@ -3,6 +3,7 @@ project(mcla LANGUAGES CXX)
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+option(MCLA_XEXRECOMP "Use Xbox360XEXRecomp C++ CPU code with Android platform services" ON)
 include(../cmake/rexglue_android.cmake)
 
 set(MCLA_SOURCES
