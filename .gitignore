@@ -56,6 +56,7 @@ tools/tests/*
 !tools/tests/early_culling.py
 !tools/tests/dynamic_resolution.py
 !tools/tests/opaque_culling.py
+!tools/tests/clear_load.py
 !tools/lfg_drift.py
 # the optional static analysis check (LLVM 23) and its reviewed baseline
 !tools/static_analysis/

@@ -824,6 +824,24 @@ void mcla_tiled_msaa(PPCRegister& r18) {
   }
 }
 
+void mcla_surface_msaa(PPCRegister& r6) {
+  if (g_tiled_msaa_enabled.load(std::memory_order_acquire)) {
+    return;
+  }
+  // XDK surface headers encode 1x/2x/4x as 0/1/2. Apply the mode before
+  // calculating allocation sizes and descriptor fields, including depth.
+  const uint32_t mode = r6.u32;
+  if (mode == 1 || mode == 2) {
+    static std::atomic<uint32_t> logged_modes{0};
+    const uint32_t bit = 1u << mode;
+    if (!(logged_modes.fetch_or(bit, std::memory_order_relaxed) & bit)) {
+      REXLOG_INFO("perf options: XDK surface MSAA {}x -> 1x before allocation (AA off)",
+                  1u << mode);
+    }
+    r6.u64 = 0;
+  }
+}
+
 bool mcla_impostor_search_guard(PPCRegister& r3) {
   const uint8_t* base = Base();
   if (!base) {

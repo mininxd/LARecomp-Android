@@ -1,0 +1,223 @@
+diff --git a/include/rex/graphics/vulkan/clear_load.h b/include/rex/graphics/vulkan/clear_load.h
+new file mode 100644
+--- /dev/null
++++ b/include/rex/graphics/vulkan/clear_load.h
+@@ -0,0 +1,28 @@
++#pragma once
++
++#include <cstdint>
++
++namespace rex::graphics::vulkan {
++
++// The caller isolates this clear in its own pass with this exact render area.
++// Preserve partial tile borders by retaining LOAD unless every affected tile is
++// fully cleared. A framebuffer edge may truncate the last tile.
++inline bool CanDiscardResolveClearLoad(int32_t x, int32_t y, uint32_t width,
++                                       uint32_t height, uint32_t framebuffer_width,
++                                       uint32_t framebuffer_height) {
++  if (x < 0 || y < 0 || !width || !height || !framebuffer_width ||
++      !framebuffer_height) {
++    return false;
++  }
++  const uint64_t right = uint64_t(uint32_t(x)) + width;
++  const uint64_t bottom = uint64_t(uint32_t(y)) + height;
++  if (right > framebuffer_width || bottom > framebuffer_height) {
++    return false;
++  }
++  constexpr uint32_t kTile = 32;
++  return (uint32_t(x) % kTile) == 0 && (uint32_t(y) % kTile) == 0 &&
++         ((right % kTile) == 0 || right == framebuffer_width) &&
++         ((bottom % kTile) == 0 || bottom == framebuffer_height);
++}
++
++}  // namespace rex::graphics::vulkan
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -225,7 +225,8 @@
+   // Overload for transfer operations with dynamic rendering.
+   void SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+       VkRenderPass render_pass, const VulkanRenderTargetCache::Framebuffer* framebuffer,
+-      VkImageView transfer_dest_view, bool transfer_dest_is_depth);
++      VkImageView transfer_dest_view, bool transfer_dest_is_depth,
++      bool discard_load = false, const VkRect2D* isolated_clear_area = nullptr);
+   // Must be called before doing anything outside the render pass scope,
+   // including adding pipeline barriers that are not a part of the render pass
+   // scope. Submission must be open.
+@@ -1255,6 +1256,7 @@
+   VkRenderPass current_render_pass_;
+   const VulkanRenderTargetCache::Framebuffer* current_framebuffer_;
+   bool in_render_pass_ = false;
++  bool current_render_pass_discard_load_ = false;
+   size_t current_render_pass_begin_offset_ = SIZE_MAX;
+   VkExtent2D current_render_pass_host_extent_{};
+   int32_t current_render_pass_dirty_min_x_ = INT32_MAX;
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -4470,7 +4470,7 @@
+
+   if (use_dynamic_rendering) {
+     if (in_render_pass_ && current_framebuffer_ == framebuffer &&
+-        current_render_pass_ == VK_NULL_HANDLE) {
++        current_render_pass_ == VK_NULL_HANDLE && !current_render_pass_discard_load_) {
+       return;
+     }
+   } else {
+@@ -4483,6 +4483,7 @@
+
+   current_render_pass_ = use_dynamic_rendering ? VK_NULL_HANDLE : render_pass;
+   current_framebuffer_ = framebuffer;
++  current_render_pass_discard_load_ = false;
+   current_render_pass_host_extent_ = framebuffer->host_extent;
+   current_render_pass_dirty_min_x_ = INT32_MAX;
+   current_render_pass_dirty_min_y_ = INT32_MAX;
+@@ -4549,7 +4550,13 @@
+
+ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+     VkRenderPass render_pass, const VulkanRenderTargetCache::Framebuffer* framebuffer,
+-    VkImageView transfer_dest_view, bool transfer_dest_is_depth) {
++    VkImageView transfer_dest_view, bool transfer_dest_is_depth, bool discard_load,
++    const VkRect2D* isolated_clear_area) {
++  // A partial clear may not share its render area with earlier work. Full
++  // overwrites may keep transfers and their complementary clear in one pass.
++  if (isolated_clear_area) {
++    EndRenderPass();
++  }
+   SubmitBarriers(false);
+   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
+   bool use_dynamic_rendering =
+@@ -4558,7 +4565,8 @@
+
+   if (use_dynamic_rendering) {
+     if (in_render_pass_ && current_framebuffer_ == framebuffer &&
+-        current_render_pass_ == VK_NULL_HANDLE) {
++        current_render_pass_ == VK_NULL_HANDLE &&
++        current_render_pass_discard_load_ == discard_load) {
+       return;
+     }
+   } else {
+@@ -4571,13 +4579,16 @@
+
+   current_render_pass_ = use_dynamic_rendering ? VK_NULL_HANDLE : render_pass;
+   current_framebuffer_ = framebuffer;
++  current_render_pass_discard_load_ = discard_load;
+   current_render_pass_host_extent_ = framebuffer->host_extent;
+   current_render_pass_dirty_min_x_ = INT32_MAX;
+   current_render_pass_dirty_min_y_ = INT32_MAX;
+   current_render_pass_dirty_max_x_ = 0;
+   current_render_pass_dirty_max_y_ = 0;
+   current_render_pass_has_dirty_work_ = false;
+-  current_render_pass_has_full_area_override_ = false;
++  // Explicit clear areas are complete at begin time, even when command-stream
++  // recording or the deferred tight-area optimization is disabled.
++  current_render_pass_has_full_area_override_ = isolated_clear_area != nullptr;
+   g_render_pass_count.fetch_add(1, std::memory_order_relaxed);
+
+   if (use_dynamic_rendering) {
+@@ -4593,7 +4604,8 @@
+       depth_attachment.resolveMode = VK_RESOLVE_MODE_NONE;
+       depth_attachment.resolveImageView = VK_NULL_HANDLE;
+       depth_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+-      depth_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
++      depth_attachment.loadOp =
++          discard_load ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+       depth_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+       depth_attachment.clearValue = {};
+       stencil_attachment = depth_attachment;
+@@ -4605,7 +4617,8 @@
+       color_attachment.resolveMode = VK_RESOLVE_MODE_NONE;
+       color_attachment.resolveImageView = VK_NULL_HANDLE;
+       color_attachment.resolveImageLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+-      color_attachment.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
++      color_attachment.loadOp =
++          discard_load ? VK_ATTACHMENT_LOAD_OP_DONT_CARE : VK_ATTACHMENT_LOAD_OP_LOAD;
+       color_attachment.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
+       color_attachment.clearValue = {};
+     }
+@@ -4617,6 +4630,9 @@
+     rendering_info.renderArea.offset.x = 0;
+     rendering_info.renderArea.offset.y = 0;
+     rendering_info.renderArea.extent = framebuffer->host_extent;
++    if (isolated_clear_area) {
++      rendering_info.renderArea = *isolated_clear_area;
++    }
+     rendering_info.layerCount = 1;
+     rendering_info.viewMask = 0;
+     rendering_info.colorAttachmentCount = transfer_dest_is_depth ? 0 : 1;
+@@ -4636,6 +4652,9 @@
+     render_pass_begin_info.renderArea.offset.x = 0;
+     render_pass_begin_info.renderArea.offset.y = 0;
+     render_pass_begin_info.renderArea.extent = framebuffer->host_extent;
++    if (isolated_clear_area) {
++      render_pass_begin_info.renderArea = *isolated_clear_area;
++    }
+     render_pass_begin_info.clearValueCount = 0;
+     render_pass_begin_info.pClearValues = nullptr;
+     current_render_pass_begin_offset_ = deferred_command_buffer_.IsWritingCommandStream()
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -30,6 +30,7 @@
+ #include <rex/graphics/pipeline/texture/cache.h>
+ #include <rex/graphics/registers.h>
+ #include <rex/graphics/util/draw.h>
++#include <rex/graphics/vulkan/clear_load.h>
+ #include <rex/graphics/vulkan/command_processor.h>
+ #include <rex/graphics/vulkan/deferred_command_buffer.h>
+ #include <rex/graphics/vulkan/render_target_cache.h>
+@@ -5844,7 +5845,19 @@
+       }
+     }
+     const bool full_rt_dont_care = clear_only_full_rt || transfer_full_rt_overwrite;
+-    if (full_rt_dont_care) {
++    // The allocation can be much taller than this resolve clear. Discard only
++    // complete tiles of a clear-only pass, then keep this exact render area
++    // isolated from all preceding and following work. Mixed transfers and
++    // partial tile borders retain LOAD. Both depth and stencil are cleared below.
++    const auto& clear_device_properties = vulkan_device->properties();
++    const bool isolated_clear_dont_care =
++        current_transfers.empty() && resolve_clear_needed && !clear_only_full_rt &&
++        CanDiscardResolveClearLoad(
++            resolve_clear_rect.rect.offset.x, resolve_clear_rect.rect.offset.y,
++            resolve_clear_rect.rect.extent.width, resolve_clear_rect.rect.extent.height,
++            std::min(dest_host_width, clear_device_properties.maxFramebufferWidth),
++            std::min(dest_host_height, clear_device_properties.maxFramebufferHeight));
++    if (full_rt_dont_care || isolated_clear_dont_care) {
+       transfer_render_pass_key.load_op_dont_care = 1;
+     }
+     VkRenderPass transfer_render_pass = GetHostRenderTargetsRenderPass(transfer_render_pass_key);
+@@ -5993,7 +6006,8 @@
+       // Perform the transfers for the render target.
+
+       command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+-          transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
++          transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth,
++          full_rt_dont_care);
+       if (transfer_full_rt_overwrite) {
+         command_processor_.RecordLoadDontCareRenderPass();
+       }
+@@ -6320,8 +6334,10 @@
+     // Perform the clear.
+     if (resolve_clear_needed) {
+       command_processor_.SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+-          transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth);
+-      if (clear_only_full_rt) {
++          transfer_render_pass, transfer_framebuffer, transfer_dest_view, dest_rt_key.is_depth,
++          full_rt_dont_care || isolated_clear_dont_care,
++          isolated_clear_dont_care ? &resolve_clear_rect.rect : nullptr);
++      if (clear_only_full_rt || isolated_clear_dont_care) {
+         command_processor_.RecordLoadDontCareRenderPass();
+       }
+       VkClearAttachment resolve_clear_attachment;
+@@ -6455,6 +6471,10 @@
+       }
+       command_processor_.RecordRenderPassDirtyRect(resolve_clear_rect.rect);
+       command_buffer.CmdVkClearAttachments(1, &resolve_clear_attachment, 1, &resolve_clear_rect);
++      if (isolated_clear_dont_care) {
++        // Later draws or transfers outside the clear must begin with LOAD.
++        command_processor_.EndRenderPass();
++      }
+     }
+   }
+ }

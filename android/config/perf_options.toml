@@ -36,6 +36,15 @@ address = 0x822E4B80
 registers = ["r11"]
 jump_address_on_true = 0x822E4B84
 
+# The XDK surface-header initializer also serves auxiliary render targets that
+# bypass BeginTiledRendering. r6 is the Xenos mode (0=1x, 1=2x, 2=4x). Select
+# 1x before it is saved in r29: the size helper, depth metadata, pitch and
+# descriptor then use the same mode, before the caller allocates EDRAM.
+[[midasm_hook]]
+name = "mcla_surface_msaa"
+address = 0x8241098C
+registers = ["r6"]
+
 # 0x823126A4: `bl sub_8230D988` in the sun-shadow phase of sub_823120C8, r3 =
 # the impostor manager. sub_8230D988 searches the impostor array round-robin
 # for an entry to refresh with no bound on the search, so with the impostors

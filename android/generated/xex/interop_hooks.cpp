@@ -382,6 +382,12 @@ void xex_hook_mcla_skip_intro_render_pass_mask(XexContext& ctx,uint8_t* base) {
  mcla_skip_intro_render_pass_mask(host.r4);
  mcla::xex::FromHost(host,ctx);
 }
+extern void mcla_surface_msaa(PPCRegister& r6);
+void xex_hook_mcla_surface_msaa(XexContext& ctx,uint8_t* base) {
+ auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
+ mcla_surface_msaa(host.r6);
+ mcla::xex::FromHost(host,ctx);
+}
 extern void mcla_swf_context_enter(PPCRegister& r3);
 void xex_hook_mcla_swf_context_enter(XexContext& ctx,uint8_t* base) {
  auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);

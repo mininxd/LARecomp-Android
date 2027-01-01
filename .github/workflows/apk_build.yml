@@ -61,6 +61,9 @@ jobs:
       - name: Check pause-world clipping and city submissions
         run: python3 tools/xex/tests/pause_world_draws.py
 
+      - name: Check XDK surface allocation without MSAA
+        run: python3 tools/xex/tests/surface_msaa.py
+
       - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |
@@ -117,7 +120,8 @@ jobs:
             rexglue-android-timestamp-recording.patch \
             rexglue-android-early-culling.patch \
             rexglue-android-dynamic-scene-retry.patch \
-            rexglue-android-opaque-backfaces.patch; do
+            rexglue-android-opaque-backfaces.patch \
+            rexglue-android-clear-load.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
 
@@ -132,6 +136,9 @@ jobs:
 
       - name: Check automatic opaque scene backface culling
         run: python3 tools/tests/opaque_culling.py "$RUNNER_TEMP/rexglue-sdk"
+
+      - name: Check isolated resolve clear loads
+        run: python3 tools/tests/clear_load.py "$RUNNER_TEMP/rexglue-sdk"
 
       - name: Build the patched ReXGlue Android runtime
         shell: bash

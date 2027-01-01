@@ -60632,6 +60632,7 @@ Xex_HOST_API void xex_hook_mcla_script_ui_pressed_post(XexContext& ctx, uint8_t*
 Xex_HOST_API void xex_hook_mcla_script_ui_pressed_pre(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_single_tile(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_skip_intro_render_pass_mask(XexContext& ctx, uint8_t* base);
+Xex_HOST_API void xex_hook_mcla_surface_msaa(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_swf_context_enter(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_tiled_msaa(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_traffic_lod(XexContext& ctx, uint8_t* base);
