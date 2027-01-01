@@ -62,7 +62,7 @@ jobs:
           yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" --licenses >/dev/null || true
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "platforms;$ANDROID_PLATFORM" "build-tools;35.0.1" "ndk;$ANDROID_NDK_VERSION" "cmake;$CMAKE_VERSION"
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ninja-build autoconf
+          sudo apt-get install -y --no-install-recommends ninja-build autoconf libvulkan-dev
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/$ANDROID_NDK_VERSION" >> "$GITHUB_ENV"
 
       - name: Clone the pinned ReXGlue SDK and apply the Android port
@@ -107,9 +107,13 @@ jobs:
             rexglue-android-frame-telemetry.patch \
             rexglue-android-universal-tbdr-opt.patch \
             rexglue-android-d3d9vk-combine.patch \
-            rexglue-android-tbdr-dontcare.patch; do
+            rexglue-android-tbdr-dontcare.patch \
+            rexglue-android-timestamp-recording.patch; do
             git -C "$sdk" apply "$GITHUB_WORKSPACE/patches/$patch"
           done
+
+      - name: Check deferred GPU timestamps and callback recording
+        run: python3 tools/tests/deferred_timestamps.py "$RUNNER_TEMP/rexglue-sdk"
 
       - name: Build the patched ReXGlue Android runtime
         shell: bash

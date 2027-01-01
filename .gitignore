@@ -49,6 +49,10 @@ tools/tours/*
 !tools/check_settings_ui_lints.py
 !tools/check_lfg_xcheck.py
 !tools/test_tool_path_defaults.py
+# Host regression tests for patched SDK command recording.
+!tools/tests/
+tools/tests/*
+!tools/tests/deferred_timestamps.py
 !tools/lfg_drift.py
 # the optional static analysis check (LLVM 23) and its reviewed baseline
 !tools/static_analysis/

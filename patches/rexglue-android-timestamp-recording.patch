@@ -1,0 +1,116 @@
+diff --git a/include/rex/graphics/vulkan/deferred_command_buffer.h b/include/rex/graphics/vulkan/deferred_command_buffer.h
+index f0cfd91..54bfd6f 100644
+--- a/include/rex/graphics/vulkan/deferred_command_buffer.h
++++ b/include/rex/graphics/vulkan/deferred_command_buffer.h
+@@ -418,6 +418,19 @@ class DeferredCommandBuffer {
+     std::memcpy(args_ptr + header_size, viewports, sizeof(VkViewport) * viewport_count);
+   }
+ 
++  // Timestamp writes have no recording-side state and may be replayed by a
++  // command recording worker. Keep arbitrary external callbacks serial.
++  void CmdVkWriteTimestamp(PFN_vkCmdWriteTimestamp function,
++                           VkPipelineStageFlagBits stage, VkQueryPool query_pool,
++                           uint32_t query) {
++    auto& args = *reinterpret_cast<ArgsVkWriteTimestamp*>(
++        WriteCommand(Command::kVkWriteTimestamp, sizeof(ArgsVkWriteTimestamp)));
++    args.function = function;
++    args.stage = stage;
++    args.query_pool = query_pool;
++    args.query = query;
++  }
++
+   // A call into code that records its own commands (a third-party library:
+   // the temporal upscaler), made with the real command buffer where it falls
+   // among the recorded ones (outside a render pass), on the thread that
+@@ -465,6 +478,7 @@ class DeferredCommandBuffer {
+     kVkSetStencilReference,
+     kVkSetStencilWriteMask,
+     kVkSetViewport,
++    kVkWriteTimestamp,
+     kHoistedCommands,
+     kExternalCallback,
+   };
+@@ -676,6 +690,14 @@ class DeferredCommandBuffer {
+     size_t end;
+   };
+ 
++  struct ArgsVkWriteTimestamp {
++    PFN_vkCmdWriteTimestamp function;
++    VkPipelineStageFlagBits stage;
++    VkQueryPool query_pool;
++    uint32_t query;
++  };
++  static_assert(alignof(ArgsVkWriteTimestamp) <= alignof(uintmax_t));
++
+   struct ArgsVkSetViewport {
+     uint32_t first_viewport;
+     uint32_t viewport_count;
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index 9490bde..f3376a7 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -197,19 +197,6 @@ std::atomic<uint64_t> g_placeholder_skip_count{0};
+ std::atomic<uint64_t> g_gpu_time_ns{0};
+ std::atomic<uint64_t> g_gpu_time_samples{0};
+ 
+-struct GpuTimerTimestamp {
+-  PFN_vkCmdWriteTimestamp write_timestamp;
+-  VkQueryPool pool;
+-  uint32_t query;
+-  VkPipelineStageFlagBits stage;
+-};
+-
+-void GpuTimerTimestampCallback(VkCommandBuffer command_buffer, const void* data) {
+-  GpuTimerTimestamp timestamp;
+-  std::memcpy(&timestamp, data, sizeof(timestamp));
+-  timestamp.write_timestamp(command_buffer, timestamp.stage, timestamp.pool, timestamp.query);
+-}
+-
+ uint64_t HostDrawCounter() {
+   return g_host_draw_counter.load(std::memory_order_relaxed);
+ }
+@@ -367,10 +354,9 @@ void VulkanCommandProcessor::BeginGpuTimer() {
+     gpu_timer_active_slot_ = slot_index;
+     gpu_timer_next_slot_ = (slot_index + 1) % kGpuTimerSlotCount;
+     deferred_command_buffer_.CmdVkResetQueryPool(gpu_timer_pool_, slot_index * 2, 2);
+-    const GpuTimerTimestamp timestamp = {gpu_timer_write_timestamp_, gpu_timer_pool_,
+-                                         slot_index * 2, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT};
+-    deferred_command_buffer_.CmdExternalCallback(GpuTimerTimestampCallback, &timestamp,
+-                                                 sizeof(timestamp));
++    deferred_command_buffer_.CmdVkWriteTimestamp(
++        gpu_timer_write_timestamp_, VK_PIPELINE_STAGE_TOP_OF_PIPE_BIT,
++        gpu_timer_pool_, slot_index * 2);
+     return;
+   }
+ #endif
+@@ -381,11 +367,9 @@ void VulkanCommandProcessor::EndGpuTimer() {
+   if (gpu_timer_active_slot_ == UINT32_MAX || !gpu_timer_write_timestamp_) {
+     return;
+   }
+-  const GpuTimerTimestamp timestamp = {gpu_timer_write_timestamp_, gpu_timer_pool_,
+-                                       gpu_timer_active_slot_ * 2 + 1,
+-                                       VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT};
+-  deferred_command_buffer_.CmdExternalCallback(GpuTimerTimestampCallback, &timestamp,
+-                                               sizeof(timestamp));
++  deferred_command_buffer_.CmdVkWriteTimestamp(
++      gpu_timer_write_timestamp_, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
++      gpu_timer_pool_, gpu_timer_active_slot_ * 2 + 1);
+ #endif
+ }
+ 
+diff --git a/src/graphics/vulkan/deferred_command_buffer.cpp b/src/graphics/vulkan/deferred_command_buffer.cpp
+index bc73bbe..b0e332f 100644
+--- a/src/graphics/vulkan/deferred_command_buffer.cpp
++++ b/src/graphics/vulkan/deferred_command_buffer.cpp
+@@ -344,6 +344,11 @@ void DeferredCommandBuffer::ExecuteCommands(VkCommandBuffer command_buffer,
+                                  rex::align(sizeof(ArgsVkSetViewport), alignof(VkViewport))));
+       } break;
+ 
++      case Command::kVkWriteTimestamp: {
++        auto& args = *reinterpret_cast<const ArgsVkWriteTimestamp*>(stream);
++        args.function(command_buffer, args.stage, args.query_pool, args.query);
++      } break;
++
+       case Command::kHoistedCommands: {
+         auto& args = *reinterpret_cast<const ArgsHoistedCommands*>(stream);
+         if (args.end > args.begin) {
