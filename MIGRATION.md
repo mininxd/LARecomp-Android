@@ -134,3 +134,14 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - At 822C08C4 the main camera's temporary far clip is limited to 10 game world units while paused, before either perspective or orthographic projection and CPU-frustum construction. If the incoming near plane would meet/exceed the cap, it is temporarily reduced to 1. The normal camera update supplies gameplay values on resume. UI panel views have separate projection builders.
 - The city submission loop at 822D8F00 skips records whose nearest X/Z bounds distance exceeds 10, using the existing next-record path at 822D8F60. This rejects both per-record city submission paths before drawing and leaves simulation/streaming state alone. The distance at record+268 is linear, published at 822D7FDC; the metric interpretation is inferred from the game's world scale. Sectors intersecting the radius remain whole, and traffic, sky, foliage and separate auxiliary dispatches retain their own paths.
 - The frame scope logs pause activation/restoration and sampled city-chunk rejection counts. Host checks execute the actual state reader, projection clamp, scoped cull policy, and regenerated city loop with draw spies; CI runs them before the Android build. New device FPS and visuals still require a gameplay run.
+
+### Pause-map APK delivered (January 1, 2027)
+
+- Main code commit: 89b00a92b4419d5a3bc9a2bb2d9b67fb868c09cb.
+- GitHub run 53097879376 succeeded, including the pause-state/clipping/city-submission checks, native runtime and release APK builds, alignment/signature verification, artifact upload, and Discord notification step.
+- Run URL: https://github.com/mininxd/LARecomp-Android/actions/runs/53097879376. Artifact ID: 18385209692.
+- Downloaded artifact archive SHA-256: 7fcaf9b3ef49f633e8fd5099860c2c1b88b02068439bef4bed655bc3fecb19ae (matched GitHub metadata).
+- Copied APK: /sdcard/cache/MCLA-arm64.apk (38606230 bytes), verified at 2027-01-01T06:20:03.019946+00:00.
+- APK SHA-256: 9566c3669f85bfa982f1daf3a135a0099c6752c4647ad65465140b631be8ffef (destination verified).
+- Version remains 0.1.68/code 68, and the signature matches the original release certificate. ZIP integrity, ARM64 native libraries, and stored-entry alignment checks passed.
+- The APK was built only in GitHub Actions. Pause-menu vertex savings, FPS, and visuals remain unverified on the device.
