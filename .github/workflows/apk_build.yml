@@ -2,7 +2,7 @@ name: MCLA XEXRecomp Android APK
 
 on:
   push:
-    branches: [main, xexrecomp-android]
+    branches: [main]
     paths-ignore:
       - '**/*.md'
       - 'docs/**'
