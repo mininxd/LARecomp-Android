@@ -1,7 +1,7 @@
 {
   "functions": 30270,
-  "hooks": 98,
-  "hook_locations": 99,
+  "hooks": 100,
+  "hook_locations": 101,
   "native_overrides": 47,
   "native_imports": 246,
   "native_cpu": [

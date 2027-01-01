@@ -126,3 +126,11 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - APK SHA-256: dbb90ae0edacfb7dac00fc07d8198cbdf3f632ba094b6301be7d618196934316 (destination verified).
 - Version remains 0.1.68/code 68. APK signature matches the original release certificate; ZIP integrity, ARM64 native libraries, and stored-entry alignment checks passed.
 - This receipt records delivery of the code commit above. The APK was built only in GitHub Actions; gameplay and FPS remain unverified.
+
+### Pause-map draw distance (January 1, 2027)
+
+- Latest supplied logs reach 1.842 million submitted vertices and about 3,484 draws per present, with the main scene already at 20% resolution and 1x MSAA. Lower resolution alone does not reduce those geometry submissions.
+- Pause detection now reads the exact PAUSEMOVIE entry's enabled/suspended flags, matching the UI manager's own update conditions. It has no timeout or new option and is evaluated again for each view/frame, so low FPS cannot expire the pause signal.
+- At 822C08C4 the main camera's temporary far clip is limited to 10 game world units while paused, before either perspective or orthographic projection and CPU-frustum construction. If the incoming near plane would meet/exceed the cap, it is temporarily reduced to 1. The normal camera update supplies gameplay values on resume. UI panel views have separate projection builders.
+- The city submission loop at 822D8F00 skips records whose nearest X/Z bounds distance exceeds 10, using the existing next-record path at 822D8F60. This rejects both per-record city submission paths before drawing and leaves simulation/streaming state alone. The distance at record+268 is linear, published at 822D7FDC; the metric interpretation is inferred from the game's world scale. Sectors intersecting the radius remain whole, and traffic, sky, foliage and separate auxiliary dispatches retain their own paths.
+- The frame scope logs pause activation/restoration and sampled city-chunk rejection counts. Host checks execute the actual state reader, projection clamp, scoped cull policy, and regenerated city loop with draw spies; CI runs them before the Android build. New device FPS and visuals still require a gameplay run.

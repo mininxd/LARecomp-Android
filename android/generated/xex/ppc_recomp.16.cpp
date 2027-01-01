@@ -10006,7 +10006,7 @@ loc_822D8EB0:
 	ppc_st32(Xex_DISP(r6, -14408), r4);
 	// 822D8EDC bl 0x8218F8D0
 	lr = 0x822D8EE0ull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.lr = lr; xex_sub_8218F8D0(ctx, base); Xex_RELOAD;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.lr = lr; xex_sub_8218F8D0(ctx, base); Xex_RELOAD;
 	// 822D8EE0 or r3, r29, r29
 	r3 = r29;
 	// 822D8EE4 bl 0x822D66E8
@@ -10025,6 +10025,8 @@ loc_822D8EB0:
 	// 822D8EFC addi r30, r11, 3624
 	r30 = r11 + 3624ull;
 loc_822D8F00:
+	{ ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.f[13] = f13; ctx.cr[6] = cr6; ctx.lr = lr; bool hook = xex_hook_mcla_pause_world_chunk(ctx, base); Xex_RELOAD;
+	 if (hook) { goto loc_822D8F60; } }
 	// 822D8F00 lhz r11, 292(r31)
 	r11 = ppc_ld16(Xex_DISP(r31, 292));
 	// 822D8F04 and r10, r11, r28

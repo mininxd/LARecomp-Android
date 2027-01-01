@@ -41,6 +41,7 @@
 #include "generated/default/mcla_init.h"
 #include "android_log.h"
 #include "android_threads.h"
+#include "pause_world.h"
 
 #include <atomic>
 #include <algorithm>
@@ -227,7 +228,10 @@ extern "C" REX_FUNC(sub_822C0980) {
   g_render_thread.store(ThisThread());
   MclaAspectPhase(base, 0);
   EmitMarker(ctx, base, kFrameBegin, ++g_frame);
-  __imp__sub_822C0980(ctx, base);
+  {
+    mcla::PauseWorldRenderScope pause_world(base);
+    __imp__sub_822C0980(ctx, base);
+  }
   {
     std::lock_guard<std::mutex> lock(g_phase_mu);
     CloseCurrentPhaseLocked();

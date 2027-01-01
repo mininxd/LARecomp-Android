@@ -60613,6 +60613,8 @@ Xex_HOST_API bool xex_hook_mcla_motion_blur_gate(XexContext& ctx, uint8_t* base)
 Xex_HOST_API bool xex_hook_mcla_msaa(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_pad_probe_key(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_pad_probe_update(XexContext& ctx, uint8_t* base);
+Xex_HOST_API bool xex_hook_mcla_pause_world_chunk(XexContext& ctx, uint8_t* base);
+Xex_HOST_API void xex_hook_mcla_pause_world_clip(XexContext& ctx, uint8_t* base);
 Xex_HOST_API bool xex_hook_mcla_platform_push(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_platform_var_init(XexContext& ctx, uint8_t* base);
 Xex_HOST_API void xex_hook_mcla_poll_release(XexContext& ctx, uint8_t* base);

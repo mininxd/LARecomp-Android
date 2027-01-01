@@ -7,7 +7,7 @@ import sys
 import tempfile
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from integrate import ANDROID, CONTEXT_FREE_HOOKS, hook_adapter, register_hook
+from integrate import ANDROID, CONTEXT_FREE_HOOKS, READ_ONLY_REGISTER_HOOKS, hook_adapter, register_hook
 
 
 def function_source(path, signature):
@@ -29,7 +29,7 @@ def main():
 #include <cstdint>
 #include <cstring>
 struct PPCRegister { union { uint64_t u64; uint32_t u32; }; };
-struct XexContext { std::array<uint64_t, 400> state; };
+struct XexContext { std::array<uint64_t, 32> r; std::array<uint64_t, 400> state; };
 struct HostContext { PPCRegister r18; };
 static HostContext host;
 static int to_host, from_host, called;
@@ -47,6 +47,17 @@ constexpr uint32_t kMsaaNone=1;
     cpp += function_source(ANDROID/'src/perf_options.cpp', 'void mcla_tiled_msaa(') + '\n'
     ret, args, call = register_hook({'name':'mcla_tiled_msaa', 'registers':['r18']})
     cpp += hook_adapter('mcla_tiled_msaa', ret, args, call)
+    for name, (ret, register, index) in READ_ONLY_REGISTER_HOOKS.items():
+        cpp += f'{ret} {name}(PPCRegister& {register}) {{ ++called; assert({register}.u64==0xABCDEF0000000000ull+{index}); '
+        cpp += 'return result;' if ret=='bool' else ''
+        cpp += '}\n'
+        cpp += hook_adapter(name, ret, f'PPCRegister& {register}', f'ctx.{register}')
+        try:
+            hook_adapter(name, ret, 'PPCRegister& r18', 'ctx.r18')
+        except ValueError:
+            pass
+        else:
+            raise AssertionError('read-only hook accepted a changed register')
     for name in sorted(CONTEXT_FREE_HOOKS):
         cpp += f'bool {name}() {{ ++called; return result; }}\n'
         cpp += hook_adapter(name, 'bool', '', '')
@@ -58,7 +69,11 @@ constexpr uint32_t kMsaaNone=1;
             raise AssertionError('allowlisted hook accepted a changed signature')
     cpp += 'void observed_hook() { ++called; }\n'
     cpp += hook_adapter('observed_hook', 'void', '', '')
-    cpp += 'int main() { XexContext ctx{}; for (unsigned i=0;i<ctx.state.size();++i) ctx.state[i]=0x1234567800000000ull+i; const auto saved=ctx;\n'
+    cpp += 'int main() { XexContext ctx{}; for (unsigned i=0;i<ctx.r.size();++i) ctx.r[i]=0xABCDEF0000000000ull+i; for (unsigned i=0;i<ctx.state.size();++i) ctx.state[i]=0x1234567800000000ull+i; const auto saved=ctx;\n'
+    for name, (ret, register, index) in READ_ONLY_REGISTER_HOOKS.items():
+        cpp += 'for (bool value : {false,true}) { result=value; const int before=called; '
+        cpp += f'assert(xex_hook_{name}(ctx,nullptr)==value);' if ret=='bool' else f'xex_hook_{name}(ctx,nullptr);'
+        cpp += 'assert(called==before+1); assert(std::memcmp(&ctx,&saved,sizeof(ctx))==0); assert(to_host==0 && from_host==0); }\n'
     for name in sorted(CONTEXT_FREE_HOOKS):
         cpp += f'for (bool value : {{false,true}}) {{ result=value; const int before=called; assert(xex_hook_{name}(ctx,nullptr)==value); assert(called==before+1); assert(std::memcmp(&ctx,&saved,sizeof(ctx))==0); assert(to_host==0 && from_host==0); }}\n'
     cpp += r'''
@@ -89,7 +104,7 @@ for (bool enabled : {false,true}) {
                         '-Wall', '-Wextra', '-Wno-unused-parameter', str(source),
                         '-o', str(binary)], check=True)
         subprocess.run([str(binary)], check=True)
-    print(f'hook tests passed: {len(CONTEXT_FREE_HOOKS)} direct hooks, fallback sync, 1x/2x/4x AA policy')
+    print(f'hook tests passed: {len(CONTEXT_FREE_HOOKS)} direct hooks, {len(READ_ONLY_REGISTER_HOOKS)} read-only register hooks, fallback sync, 1x/2x/4x AA policy')
 
 
 if __name__ == '__main__':

@@ -48,6 +48,28 @@ registers = ["r3"]
 jump_address_on_true = 0x823126A8
 
 # --- Level of detail ------------------------------------------------------------
+# The main-view camera's temporary far/near values, after camera script and
+# developer overrides, before the perspective/orthographic branch. Cap the
+# far clip at 10 while PAUSEMOVIE is enabled. Both builders rebuild the guest
+# CPU frustum; UI panels use separate views (sub_82723ED8). Values are local
+# to this camera update, so the next gameplay frame restores its own range.
+[[midasm_hook]]
+name = "mcla_pause_world_clip"
+address = 0x822C08C4
+registers = ["r1"]
+
+# The city submission loop, before testing record+292 visibility flags.
+# record+268 is its current-view nearest X/Z bounds distance (linear metres),
+# computed by sub_822D6B78 and stored at 822D7FDC. On Android's active pause
+# frame, skip city chunks farther than 10 m before both submission paths
+# (822D8F1C and 822D8F54). The target advances to record+276, preserving the
+# render-phase walk. This adds no setting and writes no gameplay tuning.
+[[midasm_hook]]
+name = "mcla_pause_world_chunk"
+address = 0x822D8F00
+registers = ["r31"]
+jump_address_on_true = 0x822D8F60
+
 # 0x822D5BC4: f13 = the city's level-of-detail distance scale.
 [[midasm_hook]]
 name = "mcla_city_lod"

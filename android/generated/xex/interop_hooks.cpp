@@ -270,6 +270,16 @@ void xex_hook_mcla_pad_probe_update(XexContext& ctx,uint8_t* base) {
  mcla_pad_probe_update(host.r31);
  mcla::xex::FromHost(host,ctx);
 }
+extern bool mcla_pause_world_chunk(PPCRegister& r31);
+bool xex_hook_mcla_pause_world_chunk(XexContext& ctx,uint8_t* base) {
+ PPCRegister r31{}; r31.u64=ctx.r[31];
+ return mcla_pause_world_chunk(r31);
+}
+extern void mcla_pause_world_clip(PPCRegister& r1);
+void xex_hook_mcla_pause_world_clip(XexContext& ctx,uint8_t* base) {
+ PPCRegister r1{}; r1.u64=ctx.r[1];
+ mcla_pause_world_clip(r1);
+}
 extern bool mcla_platform_push(PPCRegister& r5);
 bool xex_hook_mcla_platform_push(XexContext& ctx,uint8_t* base) {
  auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);

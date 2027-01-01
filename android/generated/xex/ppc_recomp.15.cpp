@@ -21644,7 +21644,7 @@ loc_822C0868:
 	ppc_stvx(base, uint32_t(r11), v41);
 	// 822C08B0 bl 0x822E5188
 	lr = 0x822C08B4ull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[21] = r21; ctx.r[22] = r22; ctx.r[23] = r23; ctx.r[24] = r24; ctx.r[25] = r25; ctx.r[26] = r26; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[12] = f12; ctx.f[13] = f13; ctx.f[28] = f28; ctx.f[29] = f29; ctx.f[30] = f30; ctx.f[31] = f31; ctx.lr = lr; xex_sub_822E5188(ctx, base); Xex_RELOAD;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[11] = r11; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[21] = r21; ctx.r[22] = r22; ctx.r[23] = r23; ctx.r[24] = r24; ctx.r[25] = r25; ctx.r[26] = r26; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.f[12] = f12; ctx.f[13] = f13; ctx.f[28] = f28; ctx.f[29] = f29; ctx.f[30] = f30; ctx.f[31] = f31; ctx.v[41] = v41; ctx.v[42] = v42; ctx.v[43] = v43; ctx.v[44] = v44; ctx.v[45] = v45; ctx.v[46] = v46; ctx.v[47] = v47; ctx.v[48] = v48; ctx.v[49] = v49; ctx.v[50] = v50; ctx.v[51] = v51; ctx.v[52] = v52; ctx.v[53] = v53; ctx.v[54] = v54; ctx.v[55] = v55; ctx.v[56] = v56; ctx.v[57] = v57; ctx.v[58] = v58; ctx.v[59] = v59; ctx.lr = lr; xex_sub_822E5188(ctx, base); Xex_RELOAD;
 	// 822C08B4 addis r10, r0, -32121
 	r10 = 0xFFFFFFFF82870000ull;
 	// 822C08B8 addi r4, r1, 92
@@ -21654,6 +21654,7 @@ loc_822C0868:
 	// 822C08C0 bl 0x821C07C0
 	lr = 0x822C08C4ull;
 	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[10] = r10; ctx.lr = lr; xex_sub_821C07C0(ctx, base); Xex_RELOAD;
+	xex_hook_mcla_pause_world_clip(ctx, base); Xex_RELOAD;
 	// 822C08C4 lfs f13, 92(r1)
 	f13 = ppc_ldf32(Xex_DISP(r1, 92));
 	// 822C08C8 fcmpu f24, f13, f29, f0

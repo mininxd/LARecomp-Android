@@ -16,10 +16,23 @@ CONTEXT_FREE_HOOKS = frozenset({
     'mcla_use_real_delta',
 })
 
+# These helpers only read their explicit input register and never call guest
+# code. Avoid copying the entire CPU context for every city chunk.
+READ_ONLY_REGISTER_HOOKS = {
+    'mcla_pause_world_chunk': ('bool', 'r31', 31),
+    'mcla_pause_world_clip': ('void', 'r1', 1),
+}
+
 
 def hook_adapter(name, ret, args, call):
     text=f'extern {ret} {name}({args});\n{ret} xex_hook_{name}(XexContext& ctx,uint8_t* base) {{\n'
-    if name in CONTEXT_FREE_HOOKS:
+    if name in READ_ONLY_REGISTER_HOOKS:
+        expected_ret, register, index = READ_ONLY_REGISTER_HOOKS[name]
+        if (ret, args.strip(), call.strip()) != (expected_ret, f'PPCRegister& {register}', f'ctx.{register}'):
+            raise ValueError(f'read-only register hook {name} changed; review its adapter')
+        text+=f' PPCRegister {register}{{}}; {register}.u64=ctx.r[{index}];\n'
+        text+=(' return ' if ret=='bool' else ' ')+f'{name}({register});\n'
+    elif name in CONTEXT_FREE_HOOKS:
         if args.strip() or call.strip():
             raise ValueError(f'context-free hook {name} gained arguments; review its adapter')
         text+=(' return ' if ret=='bool' else ' ')+f'{name}();\n'

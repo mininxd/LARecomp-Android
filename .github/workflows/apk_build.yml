@@ -55,6 +55,12 @@ jobs:
       - name: Check hook adapters and no-MSAA sample selection
         run: python3 tools/xex/tests/hooks.py
 
+      - name: Check automatic pause-world detection
+        run: python3 tools/xex/tests/pause_world_state.py
+
+      - name: Check pause-world clipping and city submissions
+        run: python3 tools/xex/tests/pause_world_draws.py
+
       - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |

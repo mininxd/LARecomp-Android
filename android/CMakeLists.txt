@@ -21,6 +21,7 @@ set(MCLA_SOURCES
     src/dynamic_resolution.cpp
     src/render_perf.cpp
     src/perf_options.cpp
+    src/pause_world.cpp
     src/poll_wait.cpp
     src/warp_fix.cpp
     src/button_prompts.cpp
