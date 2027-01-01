@@ -1,6 +1,6 @@
 # Xbox360XEXRecomp Android migration
 
-Work branch: `xexrecomp-android`. The existing ReXGlue build remains on `main` until the replacement is validated.
+Work branch: `main`. The Xbox360XEXRecomp CPU migration and Android renderer changes are integrated here; earlier branch deliveries below are historical.
 
 ## Delivery constraints
 
@@ -115,3 +115,14 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - Android automatically uses Vulkan dynamic rendering whenever the device exposes the feature, consistently across render passes, graphics pipelines, HDR restore and transfer pipelines. There is no Android toggle gate. Devices without the feature retain the required render-pass path; the supplied Mali-G57 MC2 driver reports dynamicRendering=no.
 - Fixed dynamic scene resolution's first-surface latch: a rejected auxiliary surface can no longer prevent a later matching scene surface from being scaled. Single-sampled scene draws and resolves use the same squeeze/stretch policy. Unsupported 2x/4x resolves stay full-size; the existing no-AA guest hook selects 1x before tiled surface allocation.
 - Focused host checks exercise automatic backface state/phase handling, early draw rejection, occlusion normalization, scene selection/squeeze/stretch, all six dynamic-rendering selections, and deferred timestamps. CI runs these against the patched SDK before building the APK. No APK is built locally. Device FPS, cull savings and visual effects still require a new gameplay run.
+
+### Automatic culling APK delivered (January 1, 2027)
+
+- Main code commit: 9c212d917cfef32bf5bb2052dd2c80978fd0e9f4.
+- GitHub run 53089976181 succeeded, including all native checks, the patched SDK and APK builds, alignment/signature verification, artifact upload, and the restored Discord notification step.
+- Run URL: https://github.com/mininxd/LARecomp-Android/actions/runs/53089976181. Artifact ID: 18382431555.
+- Downloaded artifact archive SHA-256: cf0e9ded2e42383279700db18fffc133fa25bffe6855c04bf4f64198e16f908f (matched GitHub metadata).
+- Copied APK: /sdcard/cache/MCLA-arm64.apk (38621018 bytes), verified at 2027-01-01T05:34:14.693823+00:00.
+- APK SHA-256: dbb90ae0edacfb7dac00fc07d8198cbdf3f632ba094b6301be7d618196934316 (destination verified).
+- Version remains 0.1.68/code 68. APK signature matches the original release certificate; ZIP integrity, ARM64 native libraries, and stored-entry alignment checks passed.
+- This receipt records delivery of the code commit above. The APK was built only in GitHub Actions; gameplay and FPS remain unverified.
