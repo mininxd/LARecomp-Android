@@ -47,3 +47,29 @@ On an ARM64 development machine, the helper check is:
     /tmp/mcla-xex-arm64-test
 
 Use -DMCLA_XEXRECOMP=OFF to build the retained baseline during development.
+
+## Native CRT memory conversion
+
+The image's copy routine at 823DA950 and fill routine at 823D9890 now use the host
+C++ library directly. The recompiler marks both as overridden before liveness
+analysis, so callers cannot assume the original volatile-register clobbers.
+Overlapping copies, pairs of physical aliases, MMIO ranges, and 32-bit wrapping
+ranges use the generated original. The copy entry retains its stack scratch write
+and reads its return pointer back, including when the output overwrites that slot.
+
+The differential test extracts the two generated originals without game assets:
+
+    python3 tools/xex/tests/extract_crt.py android/generated/xex /tmp/mcla-crt-original.cpp
+    clang++ -std=c++20 -O2 -ffp-contract=off -Iandroid/xex/runtime -Iandroid/generated/xex /tmp/mcla-crt-original.cpp android/xex/crt_memory.cpp tools/xex/tests/crt.cpp -o /tmp/mcla-crt-test
+    /tmp/mcla-crt-test
+
+It covers 6,128 cases: seeded inputs, offsets, sizes through 16 KiB, guard bytes,
+return values, nonvolatile GPRs, upper pointer bits, overlapping/equal pointers
+and copies crossing the stack scratch slot. Source and destination alias
+cases need mapped guest memory and remain on the original path.
+
+The supplied logs identify a Mali-G57 device reporting Vulkan 1.1.177. The upstream
+SDK Vulkan 1.3 renderer would not run on that device. The retained renderer now
+defaults to synchronous compilation so first-use draws and occlusion queries are
+not discarded, at the cost of compilation stalls. Existing explicit user settings
+still take precedence. Diagnostic shadow recording is off by default.

@@ -18,7 +18,6 @@ static void local_xex_sub_82175F20(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_8217BC28(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_8217BC98(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_8217FED0(XexContext& __restrict ctx, uint8_t* base);
-static void local_xex_sub_82180430(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_82183710(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_82187A38(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_82187BD0(XexContext& __restrict ctx, uint8_t* base);
@@ -101,7 +100,6 @@ static void local_xex_sub_82393118(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823931C0(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823964A8(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823D9188(XexContext& __restrict ctx, uint8_t* base);
-static void local_xex_sub_823D9890(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823DB918(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823DBAE8(XexContext& __restrict ctx, uint8_t* base);
 static void local_xex_sub_823DBBC8(XexContext& __restrict ctx, uint8_t* base);
@@ -949,88 +947,6 @@ static void local_xex_sub_8217FED0(XexContext& __restrict ctx, uint8_t* base) {
 }
 #undef Xex_SPILL
 #undef Xex_RELOAD
-
-#define Xex_SPILL ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[5] = r5; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr;
-#define Xex_RELOAD r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr; xer_so = ctx.xer_so;
-#define Xex_RELOAD_823DA950 r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; cr6 = ctx.cr[6];
-static void local_xex_sub_82180430(XexContext& __restrict ctx, uint8_t* base) {
-	uint64_t r1 = ctx.r[1];
-	uint64_t r3 = ctx.r[3];
-	uint64_t r4 = ctx.r[4];
-	uint64_t r5 = ctx.r[5];
-	uint64_t r10 = ctx.r[10];
-	uint64_t r11 = ctx.r[11];
-	uint64_t r12 = ctx.r[12];
-	uint64_t r31 = ctx.r[31];
-	XexCr cr6 = ctx.cr[6];
-	uint64_t lr = ctx.lr;
-	uint8_t xer_so = ctx.xer_so;
-	// 82180430 mfspr r12, 8
-	r12 = lr;
-	// 82180434 stw r12, -8(r1)
-	ppc_st32(Xex_DISP(r1, -8), r12);
-	// 82180438 std r31, -16(r1)
-	ppc_st64(Xex_DISP(r1, -16), r31);
-	// 8218043C stwu r1, -96(r1)
-	{ uint64_t ea = r1 - 96ull; Xex_ST32(ea, r1); r1 = ea; }
-	// 82180440 or r31, r3, r3
-	r31 = r3;
-	// 82180444 addi r11, r0, 0
-	r11 = 0ull;
-	// 82180448 addi r10, r0, 1
-	r10 = 0x1ull;
-	// 8218044C cmpli cr6, r4, 0
-	cr6 = ppc_cmpu(uint32_t(r4), 0u, xer_so);
-	// 82180450 stb r11, 0(r31)
-	ppc_st8(Xex_DISP(r31, 0), r11);
-	// 82180454 stw r11, 4(r31)
-	ppc_st32(Xex_DISP(r31, 4), r11);
-	// 82180458 stb r10, 8(r31)
-	ppc_st8(Xex_DISP(r31, 8), r10);
-	// 8218045C stw r10, 12(r31)
-	ppc_st32(Xex_DISP(r31, 12), r10);
-	// 82180460 stb r10, 16(r31)
-	ppc_st8(Xex_DISP(r31, 16), r10);
-	// 82180464 stb r10, 17(r31)
-	ppc_st8(Xex_DISP(r31, 17), r10);
-	// 82180468 stb r11, 18(r31)
-	ppc_st8(Xex_DISP(r31, 18), r11);
-	// 8218046C stw r11, 20(r31)
-	ppc_st32(Xex_DISP(r31, 20), r11);
-	// 82180470 stb r11, 24(r31)
-	ppc_st8(Xex_DISP(r31, 24), r11);
-	// 82180474 stw r10, 28(r31)
-	ppc_st32(Xex_DISP(r31, 28), r10);
-	// 82180478 stw r11, 32(r31)
-	ppc_st32(Xex_DISP(r31, 32), r11);
-	// 8218047C stb r11, 36(r31)
-	ppc_st8(Xex_DISP(r31, 36), r11);
-	// 82180480 stw r11, 40(r31)
-	ppc_st32(Xex_DISP(r31, 40), r11);
-	// 82180484 bc 12, 26, 0x82180494
-	if (cr6.eq) goto loc_82180494;
-	// 82180488 addi r5, r0, 44
-	r5 = 0x2Cull;
-	// 8218048C bl 0x823DA950
-	lr = 0x82180490ull;
-	ctx.r[1] = r1; ctx.r[5] = r5; ctx.r[10] = r10; ctx.r[11] = r11; ctx.cr[6] = cr6; __imp__xex_sub_823DA950(ctx, base); Xex_RELOAD_823DA950;
-	// 82180490 or r3, r31, r31
-	r3 = r31;
-loc_82180494:
-	// 82180494 addi r1, r1, 96
-	r1 = r1 + 96ull;
-	// 82180498 lwz r12, -8(r1)
-	r12 = ppc_ld32(Xex_DISP(r1, -8));
-	// 8218049C mtspr 8, r12
-	lr = r12;
-	// 821804A0 ld r31, -16(r1)
-	r31 = ppc_ld64(Xex_DISP(r1, -16));
-	// 821804A4 bclr 20, 0
-	if (true) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; return; }
-}
-#undef Xex_SPILL
-#undef Xex_RELOAD
-#undef Xex_RELOAD_823DA950
 
 #define Xex_SPILL ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.cr[6] = cr6;
 #define Xex_RELOAD r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; cr6 = ctx.cr[6]; xer_so = ctx.xer_so;
@@ -7205,110 +7121,6 @@ loc_823D91B4:
 	r3 = ppc_rotl32(r11, 27) & 0x1ull;
 	// 823D91BC bclr 20, 0
 	if (true) { ctx.r[3] = r3; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.cr[0] = cr0; ctx.cr[6] = cr6; return; }
-}
-#undef Xex_SPILL
-#undef Xex_RELOAD
-
-#define Xex_SPILL ctx.r[0] = r0; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.cr[0] = cr0; ctx.ctr = ctr;
-#define Xex_RELOAD r0 = ctx.r[0]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; cr0 = ctx.cr[0]; ctr = ctx.ctr; xer_so = ctx.xer_so;
-static void local_xex_sub_823D9890(XexContext& __restrict ctx, uint8_t* base) {
-	uint64_t r0 = ctx.r[0];
-	uint64_t r3 = ctx.r[3];
-	uint64_t r4 = ctx.r[4];
-	uint64_t r5 = ctx.r[5];
-	uint64_t r6 = ctx.r[6];
-	XexCr cr0 = ctx.cr[0];
-	uint64_t ctr = ctx.ctr;
-	uint8_t xer_so = ctx.xer_so;
-	// 823D9890 addi r0, r5, 1
-	r0 = r5 + 1ull;
-	// 823D9894 mtspr 9, r0
-	ctr = r0;
-	// 823D9898 ori r6, r3, 0x0
-	r6 = r3 | 0x0ull;
-	// 823D989C b 0x823D98AC
-	goto loc_823D98AC;
-loc_823D98A0:
-	// 823D98A0 addi r5, r5, -1
-	r5 = r5 - 1ull;
-	// 823D98A4 stb r4, 0(r6)
-	ppc_st8(Xex_DISP(r6, 0), r4);
-	// 823D98A8 addi r6, r6, 1
-	r6 = r6 + 1ull;
-loc_823D98AC:
-	// 823D98AC andi. r0, r6, 0x3
-	r0 = r6 & 0x3ull;
-	cr0 = ppc_cmps(int64_t(int32_t(r0)), 0, xer_so);
-	// 823D98B0 bc 0, 2, 0x823D98A0
-	if (uint32_t(--ctr) != 0 && !cr0.eq) { Xex_BARRIER(); goto loc_823D98A0; }
-	// 823D98B4 rlwimi r4, r4, 8, 16, 23
-	r4 = (ppc_rotl32(r4, 8) & 0xFF00ull) | (r4 & 0xFFFFFFFFFFFF00FFull);
-	// 823D98B8 rlwinm r0, r5, 28, 4, 31
-	r0 = ppc_rotl32(r5, 28) & 0xFFFFFFFull;
-	cr0 = ppc_cmps(int64_t(int32_t(r0)), 0, xer_so);
-	// 823D98BC rlwimi r4, r4, 16, 0, 15
-	r4 = (ppc_rotl32(r4, 16) & 0xFFFF0000ull) | (r4 & 0xFFFFFFFF0000FFFFull);
-	// 823D98C0 bc 15, 2, 0x823D98E0
-	if (cr0.eq) goto loc_823D98E0;
-	// 823D98C4 mtspr 9, r0
-	ctr = r0;
-loc_823D98C8:
-	// 823D98C8 stw r4, 0(r6)
-	ppc_st32(Xex_DISP(r6, 0), r4);
-	// 823D98CC stw r4, 4(r6)
-	ppc_st32(Xex_DISP(r6, 4), r4);
-	// 823D98D0 stw r4, 8(r6)
-	ppc_st32(Xex_DISP(r6, 8), r4);
-	// 823D98D4 stw r4, 12(r6)
-	ppc_st32(Xex_DISP(r6, 12), r4);
-	// 823D98D8 addi r6, r6, 16
-	r6 = r6 + 16ull;
-	// 823D98DC bc 25, 0, 0x823D98C8
-	if (uint32_t(--ctr) != 0) { Xex_BARRIER(); goto loc_823D98C8; }
-loc_823D98E0:
-	// 823D98E0 rlwinm r0, r5, 30, 30, 31
-	r0 = ppc_rotl32(r5, 30) & 0x3ull;
-	cr0 = ppc_cmps(int64_t(int32_t(r0)), 0, xer_so);
-	// 823D98E4 bc 14, 2, 0x823D990C
-	if (cr0.eq) goto loc_823D990C;
-	// 823D98E8 mtspr 9, r0
-	ctr = r0;
-	// 823D98EC stw r4, 0(r6)
-	ppc_st32(Xex_DISP(r6, 0), r4);
-	// 823D98F0 addi r6, r6, 4
-	r6 = r6 + 4ull;
-	// 823D98F4 bc 26, 0, 0x823D990C
-	if (uint32_t(--ctr) == 0) goto loc_823D990C;
-	// 823D98F8 stw r4, 0(r6)
-	ppc_st32(Xex_DISP(r6, 0), r4);
-	// 823D98FC addi r6, r6, 4
-	r6 = r6 + 4ull;
-	// 823D9900 bc 26, 0, 0x823D990C
-	if (uint32_t(--ctr) == 0) goto loc_823D990C;
-	// 823D9904 stw r4, 0(r6)
-	ppc_st32(Xex_DISP(r6, 0), r4);
-	// 823D9908 addi r6, r6, 4
-	r6 = r6 + 4ull;
-loc_823D990C:
-	// 823D990C andi. r0, r5, 0x3
-	r0 = r5 & 0x3ull;
-	cr0 = ppc_cmps(int64_t(int32_t(r0)), 0, xer_so);
-	// 823D9910 mtspr 9, r0
-	ctr = r0;
-	// 823D9914 bclr 15, 2
-	if (cr0.eq) { ctx.r[0] = r0; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.cr[0] = cr0; ctx.ctr = ctr; return; }
-	// 823D9918 stb r4, 0(r6)
-	ppc_st8(Xex_DISP(r6, 0), r4);
-	// 823D991C bclr 26, 0
-	if (uint32_t(--ctr) == 0) { ctx.r[0] = r0; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.cr[0] = cr0; ctx.ctr = ctr; return; }
-	// 823D9920 stb r4, 1(r6)
-	ppc_st8(Xex_DISP(r6, 1), r4);
-	// 823D9924 bclr 26, 0
-	if (uint32_t(--ctr) == 0) { ctx.r[0] = r0; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.cr[0] = cr0; ctx.ctr = ctr; return; }
-	// 823D9928 stb r4, 2(r6)
-	ppc_st8(Xex_DISP(r6, 2), r4);
-	// 823D992C bclr 20, 0
-	if (true) { ctx.r[0] = r0; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.cr[0] = cr0; ctx.ctr = ctr; return; }
 }
 #undef Xex_SPILL
 #undef Xex_RELOAD
@@ -44948,7 +44760,6 @@ Xex_WEAK_FUNC(xex_sub_82370BE0, __imp__xex_sub_82370BE0)
 
 #define Xex_SPILL ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[25] = r25; ctx.r[26] = r26; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.f[13] = f13; ctx.v[63] = v63; ctx.cr[0] = cr0; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.lr = lr; ctx.xer_ca = xer_ca;
 #define Xex_RELOAD r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r25 = ctx.r[25]; r26 = ctx.r[26]; r27 = ctx.r[27]; r28 = ctx.r[28]; r29 = ctx.r[29]; r30 = ctx.r[30]; r31 = ctx.r[31]; f0 = ctx.f[0]; f13 = ctx.f[13]; v63 = ctx.v[63]; cr0 = ctx.cr[0]; cr6 = ctx.cr[6]; ctr = ctx.ctr; lr = ctx.lr; xer_ca = ctx.xer_ca; xer_so = ctx.xer_so;
-#define Xex_RELOAD_82180430 r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r31 = ctx.r[31]; cr0 = ctx.cr[0]; cr6 = ctx.cr[6]; ctr = ctx.ctr; lr = ctx.lr; xer_ca = ctx.xer_ca;
 #define Xex_RELOAD_82183710 r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; cr6 = ctx.cr[6];
 #define Xex_RELOAD_8218A568 r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr;
 #define Xex_RELOAD_8218B688 r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr;
@@ -45013,7 +44824,7 @@ Xex_FUNC(__imp__xex_sub_82370C38) {
 	ppc_st8(Xex_DISP(r31, 253), r30);
 	// 82370C58 bl 0x82180430
 	lr = 0x82370C5Cull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[31] = r31; ctx.lr = lr; local_xex_sub_82180430(ctx, base); Xex_RELOAD_82180430;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[30] = r30; ctx.r[31] = r31; ctx.lr = lr; xex_sub_82180430(ctx, base); Xex_RELOAD;
 	// 82370C5C addi r25, r0, 1
 	r25 = 0x1ull;
 	// 82370C60 addi r11, r0, 2
@@ -45036,7 +44847,7 @@ Xex_FUNC(__imp__xex_sub_82370C38) {
 	ppc_st32(Xex_DISP(r1, 148), r30);
 	// 82370C84 bl 0x82130528
 	lr = 0x82370C88ull;
-	ctx.r[3] = r3; ctx.r[25] = r25; ctx.r[30] = r30; ctx.lr = lr; xex_sub_82130528(ctx, base); Xex_RELOAD;
+	ctx.r[3] = r3; ctx.r[25] = r25; ctx.lr = lr; xex_sub_82130528(ctx, base); Xex_RELOAD;
 	// 82370C88 cmpli cr6, r3, 0
 	cr6 = ppc_cmpu(uint32_t(r3), 0u, xer_so);
 	// 82370C8C bc 12, 26, 0x82370CC0
@@ -45794,7 +45605,6 @@ loc_823711B8:
 }
 #undef Xex_SPILL
 #undef Xex_RELOAD
-#undef Xex_RELOAD_82180430
 #undef Xex_RELOAD_82183710
 #undef Xex_RELOAD_8218A568
 #undef Xex_RELOAD_8218B688
@@ -67571,7 +67381,6 @@ Xex_WEAK_FUNC(xex_sub_82378C00, __imp__xex_sub_82378C00)
 
 #define Xex_SPILL ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr;
 #define Xex_RELOAD r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; r12 = ctx.r[12]; r29 = ctx.r[29]; r30 = ctx.r[30]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr; xer_so = ctx.xer_so;
-#define Xex_RELOAD_823DA950 r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; r12 = ctx.r[12]; cr6 = ctx.cr[6];
 Xex_FUNC(__imp__xex_sub_82378C10) {
 	uint64_t r1 = ctx.r[1];
 	uint64_t r3 = ctx.r[3];
@@ -67614,7 +67423,7 @@ Xex_FUNC(__imp__xex_sub_82378C10) {
 	r3 = r31 + 64ull;
 	// 82378C38 bl 0x823DA950
 	lr = 0x82378C3Cull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[5] = r5; __imp__xex_sub_823DA950(ctx, base); Xex_RELOAD_823DA950;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[5] = r5; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; xex_sub_823DA950(ctx, base); Xex_RELOAD;
 loc_82378C3C:
 	// 82378C3C cmpli cr6, r29, 0
 	cr6 = ppc_cmpu(uint32_t(r29), 0u, xer_so);
@@ -67628,7 +67437,7 @@ loc_82378C3C:
 	r3 = r31 + 624ull;
 	// 82378C50 bl 0x823DA950
 	lr = 0x82378C54ull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.cr[6] = cr6; __imp__xex_sub_823DA950(ctx, base); Xex_RELOAD_823DA950;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; xex_sub_823DA950(ctx, base); Xex_RELOAD;
 loc_82378C54:
 	// 82378C54 addi r1, r1, 112
 	r1 = r1 + 112ull;
@@ -67647,7 +67456,6 @@ loc_82378C54:
 }
 #undef Xex_SPILL
 #undef Xex_RELOAD
-#undef Xex_RELOAD_823DA950
 Xex_WEAK_FUNC(xex_sub_82378C10, __imp__xex_sub_82378C10)
 
 #define Xex_SPILL ctx.r[11] = r11; ctx.v[63] = v63;
@@ -76107,7 +75915,6 @@ Xex_WEAK_FUNC(xex_sub_8237BBC0, __imp__xex_sub_8237BBC0)
 #define Xex_SPILL ctx.r[0] = r0; ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.lr = lr;
 #define Xex_RELOAD r0 = ctx.r[0]; r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r29 = ctx.r[29]; r30 = ctx.r[30]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; ctr = ctx.ctr; lr = ctx.lr; xer_so = ctx.xer_so;
 #define Xex_RELOAD_821372F0 r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r6 = ctx.r[6]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r30 = ctx.r[30]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr;
-#define Xex_RELOAD_823D9890 r0 = ctx.r[0]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; ctr = ctx.ctr;
 Xex_FUNC(__imp__xex_sub_8237BC28) {
 	uint64_t r0 = ctx.r[0];
 	uint64_t r1 = ctx.r[1];
@@ -76180,7 +75987,7 @@ Xex_FUNC(__imp__xex_sub_8237BC28) {
 	r3 = r1 + 81ull;
 	// 8237BC80 bl 0x823D9890
 	lr = 0x8237BC84ull;
-	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; local_xex_sub_823D9890(ctx, base); Xex_RELOAD_823D9890;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; xex_sub_823D9890(ctx, base); Xex_RELOAD;
 	// 8237BC84 cmpli cr6, r30, 5
 	cr6 = ppc_cmpu(uint32_t(r30), 5u, xer_so);
 	// 8237BC88 bc 12, 25, 0x8237BD94
@@ -76203,7 +76010,7 @@ Xex_FUNC(__imp__xex_sub_8237BC28) {
 	case 0x8237BD1Cu: goto loc_8237BD1C;
 	case 0x8237BD3Cu: goto loc_8237BD3C;
 	case 0x8237BD5Cu: goto loc_8237BD5C;
-	default: ctx.r[0] = r0; ctx.r[1] = r1; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.lr = lr; [[clang::musttail]] return ppc_jump_ctr(ctx, base);
+	default: ctx.r[0] = r0; ctx.r[12] = r12; ctx.cr[6] = cr6; ctx.ctr = ctr; [[clang::musttail]] return ppc_jump_ctr(ctx, base);
 	}
 loc_8237BCBC:
 	// 8237BCBC lwz r11, 0(r31)
@@ -76306,7 +76113,7 @@ loc_8237BD6C:
 	r3 = r1 + 80ull;
 	// 8237BD74 bl 0x82137A08
 	lr = 0x8237BD78ull;
-	ctx.r[0] = r0; ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.ctr = ctr; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
+	ctx.r[0] = r0; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.ctr = ctr; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
 	// 8237BD78 stw r30, 12(r31)
 	ppc_st32(Xex_DISP(r31, 12), r30);
 	// 8237BD7C addi r3, r1, 80
@@ -76342,7 +76149,6 @@ loc_8237BD94:
 #undef Xex_SPILL
 #undef Xex_RELOAD
 #undef Xex_RELOAD_821372F0
-#undef Xex_RELOAD_823D9890
 Xex_WEAK_FUNC(xex_sub_8237BC28, __imp__xex_sub_8237BC28)
 
 #define Xex_SPILL ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.f[0] = f0; ctx.f[13] = f13; ctx.cr[6] = cr6; ctx.lr = lr;
@@ -76635,7 +76441,6 @@ Xex_WEAK_FUNC(xex_sub_8237BEA0, __imp__xex_sub_8237BEA0)
 #define Xex_RELOAD_821372D8 r3 = ctx.r[3]; r4 = ctx.r[4]; r10 = ctx.r[10]; r11 = ctx.r[11]; cr6 = ctx.cr[6];
 #define Xex_RELOAD_821372F0 r1 = ctx.r[1]; r3 = ctx.r[3]; r4 = ctx.r[4]; r6 = ctx.r[6]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11]; r12 = ctx.r[12]; r30 = ctx.r[30]; r31 = ctx.r[31]; cr6 = ctx.cr[6]; lr = ctx.lr;
 #define Xex_RELOAD_821E8080 r5 = ctx.r[5]; r6 = ctx.r[6]; r7 = ctx.r[7]; r8 = ctx.r[8]; r9 = ctx.r[9]; r10 = ctx.r[10]; r11 = ctx.r[11];
-#define Xex_RELOAD_823D9890 r0 = ctx.r[0]; r4 = ctx.r[4]; r5 = ctx.r[5]; r6 = ctx.r[6]; ctr = ctx.ctr;
 #define Xex_RELOAD_823EAEF8 r3 = ctx.r[3];
 Xex_FUNC(__imp__xex_sub_8237BF30) {
 	uint64_t r0 = ctx.r[0];
@@ -77061,7 +76866,7 @@ loc_8237C138:
 	r3 = r1 + 161ull;
 	// 8237C174 bl 0x823D9890
 	lr = 0x8237C178ull;
-	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; local_xex_sub_823D9890(ctx, base); Xex_RELOAD_823D9890;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[27] = r27; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; xex_sub_823D9890(ctx, base); Xex_RELOAD;
 	// 8237C178 addis r10, r0, -32130
 	r10 = 0xFFFFFFFF827E0000ull;
 	// 8237C17C addis r9, r0, -32251
@@ -77076,7 +76881,7 @@ loc_8237C138:
 	r6 = ppc_ld32(Xex_DISP(r10, 30556));
 	// 8237C190 bl 0x82137A08
 	lr = 0x8237C194ull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[27] = r27; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
+	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[9] = r9; ctx.r[10] = r10; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
 	// 8237C194 addi r8, r0, 5
 	r8 = 0x5ull;
 	// 8237C198 addi r3, r1, 160
@@ -77189,7 +76994,7 @@ loc_8237C208:
 	r3 = r1 + 161ull;
 	// 8237C244 bl 0x823D9890
 	lr = 0x8237C248ull;
-	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; local_xex_sub_823D9890(ctx, base); Xex_RELOAD_823D9890;
+	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[27] = r27; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.cr[6] = cr6; ctx.lr = lr; xex_sub_823D9890(ctx, base); Xex_RELOAD;
 	// 8237C248 lwz r11, 0(r31)
 	r11 = ppc_ld32(Xex_DISP(r31, 0));
 	// 8237C24C addis r10, r0, -32130
@@ -77210,7 +77015,7 @@ loc_8237C208:
 	r6 = ppc_ld32(Xex_DISP(r10, 30556));
 	// 8237C26C bl 0x82137A08
 	lr = 0x8237C270ull;
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[27] = r27; ctx.r[29] = r29; ctx.r[30] = r30; ctx.r[31] = r31; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
+	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.lr = lr; xex_sub_82137A08(ctx, base); Xex_RELOAD;
 	// 8237C270 addi r7, r0, 1
 	r7 = 0x1ull;
 	// 8237C274 addi r3, r1, 160
@@ -77431,7 +77236,6 @@ loc_8237C360:
 #undef Xex_RELOAD_821372D8
 #undef Xex_RELOAD_821372F0
 #undef Xex_RELOAD_821E8080
-#undef Xex_RELOAD_823D9890
 #undef Xex_RELOAD_823EAEF8
 Xex_WEAK_FUNC(xex_sub_8237BF30, __imp__xex_sub_8237BF30)
 

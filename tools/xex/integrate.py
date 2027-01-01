@@ -70,7 +70,7 @@ def integrate(source, config, output):
     for a,slot in imports.items():
         if not old.get(a,'').startswith('__imp__'): raise ValueError(f'import {a:08X} has no native binding')
         text+=f'static void import_{slot}(XexContext& ctx,uint8_t* base) {{ mcla::xex::CallHost(ctx,base,{old[a]}); }}\n'
-    text+='XexFunc* const MclaXexImports[] = {\n'+''.join(f' import_{slot},\n' for slot in range(len(imports)))+' nullptr\n};\n'
+    text+='extern XexFunc* const MclaXexImports[] = {\n'+''.join(f' import_{slot},\n' for slot in range(len(imports)))+' nullptr\n};\n'
     write(output/'interop_hooks.cpp',text)
     # Use the existing SDK image contract, with every entry routed to XEXRecomp bodies.
     old_init=(ANDROID/'generated/default/mcla_init.cpp').read_text()
@@ -84,7 +84,7 @@ def integrate(source, config, output):
     text=text.replace('#include "mcla_init.h"',preamble+''.join(f'REX_EXTERN(sub_{a:08X});\n' for a in new))
     write(output/'interop_image.cpp',text)
     summary={'functions':len(addresses),'hooks':len(hooks),'hook_locations':len(meta['hooks']),'native_overrides':len(meta['overrides']),
-             'native_imports':len(imports),'image_sha1':re.search(r'"([0-9a-f]{40})"',(source/'image_sha1.cpp').read_text()).group(1),
+             'native_imports':len(imports),'native_cpu':meta.get('native_cpu',[]),'image_sha1':re.search(r'"([0-9a-f]{40})"',(source/'image_sha1.cpp').read_text()).group(1),
              'recompiler':'Xbox360XEXRecomp','android_services':'ReXGlue 0.10.0',
              'sdk_commit':'e15b096deae9c13d4ad3388eed8aa1fa9a960d0b',
              'runtime_port_complete':False,'gameplay_verified':False}

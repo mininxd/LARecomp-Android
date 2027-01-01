@@ -4,6 +4,10 @@
   "hook_locations": 98,
   "native_overrides": 47,
   "native_imports": 246,
+  "native_cpu": [
+    2185074832,
+    2185079120
+  ],
   "image_sha1": "03e5e2c6a5666edc79bd3b230ffaa5fcc03ef7e6",
   "recompiler": "Xbox360XEXRecomp",
   "android_services": "ReXGlue 0.10.0",

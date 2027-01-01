@@ -42,6 +42,16 @@ jobs:
             android/*.gradle*
             android/app/*.gradle*
 
+      - name: Check native CRT conversion against generated originals
+        run: |
+          set -euo pipefail
+          python3 tools/xex/tests/extract_crt.py android/generated/xex "$RUNNER_TEMP/mcla-crt-original.cpp"
+          clang++ -std=c++20 -O2 -msse4.1 -ffp-contract=off \
+            -Iandroid/xex/runtime -Iandroid/generated/xex \
+            "$RUNNER_TEMP/mcla-crt-original.cpp" android/xex/crt_memory.cpp tools/xex/tests/crt.cpp \
+            -o "$RUNNER_TEMP/mcla-crt-test"
+          "$RUNNER_TEMP/mcla-crt-test"
+
       - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |

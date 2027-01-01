@@ -42,10 +42,15 @@ def prepare(out):
     overrides = set()
     for p in (ANDROID / 'src').glob('*.cpp'):
         overrides.update(int(a,16) for a in re.findall(r'REX_FUNC\(sub_([A-Fa-f0-9]{8})\)',p.read_text()))
+    native_cpu=set()
+    for p in (ANDROID / 'xex').glob('*.cpp'):
+        native_cpu.update(int(a,16) for a in re.findall(r'Xex_FUNC\(xex_sub_([A-Fa-f0-9]{8})\)',p.read_text()))
+    if overrides & native_cpu:
+        raise ValueError('native CPU and service override addresses overlap')
     out.mkdir(parents=True,exist_ok=True)
     (out/'game.toml').write_text(config)
-    (out/'game.overrides').write_text(''.join(f'{a:08X}\n' for a in sorted(overrides)))
-    (out/'interop.json').write_text(json.dumps({'mappings':mappings,'hooks':hooks,'overrides':sorted(overrides)},indent=2)+'\n')
+    (out/'game.overrides').write_text(''.join(f'{a:08X}\n' for a in sorted(overrides | native_cpu)))
+    (out/'interop.json').write_text(json.dumps({'mappings':mappings,'hooks':hooks,'overrides':sorted(overrides),'native_cpu':sorted(native_cpu)},indent=2)+'\n')
     print(f'{len(mappings)} existing entries, {len(hooks)} hooks, {len(overrides)} native overrides')
 
 

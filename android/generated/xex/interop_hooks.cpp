@@ -902,7 +902,7 @@ static void import_242(XexContext& ctx,uint8_t* base) { mcla::xex::CallHost(ctx,
 static void import_243(XexContext& ctx,uint8_t* base) { mcla::xex::CallHost(ctx,base,__imp__NtCancelTimer); }
 static void import_244(XexContext& ctx,uint8_t* base) { mcla::xex::CallHost(ctx,base,__imp__NtSetTimerEx); }
 static void import_245(XexContext& ctx,uint8_t* base) { mcla::xex::CallHost(ctx,base,__imp__NtCreateTimer); }
-XexFunc* const MclaXexImports[] = {
+extern XexFunc* const MclaXexImports[] = {
  import_0,
  import_1,
  import_2,

@@ -16,13 +16,6 @@ Work branch: `xexrecomp-android`. The existing ReXGlue build remains on `main` u
 - Independently confirmed by existing MCLA wrappers: DrawVertices `8241D230`, DrawIndexedVertices `8241D620`, SetViewport `82416540`.
 - Prioritize native XDK replacements for graphics/audio and kernel services. Keep archive data external.
 
-## Progress
-
-- Built native `xex_recomp` and `xex_symbols` in `/tmp/mcla-xex-tools` (host tools only).
-- Scanned the supplied XEX; report and initial configuration are in `/tmp/mcla-xex-tools`.
-- Clean SDK working copy for Android changes: `/tmp/mcla-xex-sdk`.
-- Android host port, regenerated code, CI validation, and APK delivery are in progress.
-
 ## Stage 1 implementation (January 1, 2027)
 
 The approach is now a CPU migration with Android service adapters. A full Windows-runtime
@@ -39,18 +32,15 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
   integrate isolates the ABI and emits adapters. Writes now preserve unchanged files and replace changed files atomically.
 - Current XEX SHA-1: 03e5e2c6a5666edc79bd3b230ffaa5fcc03ef7e6.
 
-### Verification and continuation
+### Verification and CI
 
-- ARM64 helper test built and passed on the local ARM64 host: /tmp/mcla-xex-tools/arm64-test.
-- Bridge syntax check passed against the pinned, Android-patched SDK headers with clang++-19 and libc++.
-- All generated CPU partition syntax checks are running, log /tmp/mcla-xex-tools/all-syntax.log.
-  Partitions 43/44 saw SIGBUS while the first integration script rewrote mapped inputs; repeat those after the checks settle.
-- Generated interop syntax checks are running, log /tmp/mcla-xex-tools/interop-generated.log.
-- Context round-trip test building, log /tmp/mcla-xex-tools/context-test.log; add the direct host-field checks before its final run.
-- Temporary pinned patched SDK headers: /tmp/mcla-rex-headers/include. Dependencies at /tmp/mcla-deps/{simde,spdlog,fmt}.
-- Original XEXRecomp output /tmp/mcla-xex-generated; prepared config /tmp/mcla-xex-config.
-- GitHub workflow enables pushes on xexrecomp-android and removes unsolicited Discord notifications.
-- No migration commit or push yet. Finish verification, push, monitor matching Actions run, verify and copy APK into /sdcard/cache.
+- All 64 CPU partitions passed host syntax checks, including clean retries after atomic regeneration.
+- Generated hook/image adapters and a representative wrapper partition passed checks against the pinned Android SDK headers.
+- ARM64 helper and executable context conversion tests passed, including direct host-field assertions and eight FPSCR modes.
+- Native CRT differential check passed **6,128 cases** against extracted generated originals: seeded inputs, upper pointer bits, guard bytes, return values, nonvolatile GPRs, overlap in both directions, equal pointers and stack scratch aliasing. CI also runs this check on Ubuntu x86 before its Android build.
+- First migration commit: 8924b0f0596a66b6134928c965cf4b25babd62b6. GitHub run 53072367136 built the SDK and compiled every Android source, then failed linking MclaXexImports.
+- The generator now emits an external definition for that import table. The next build includes this fix, native CRT conversion and renderer default changes. APK delivery is pending a successful run.
+- Workflow: .github/workflows/apk_build.yml; artifact MCLA-arm64, APK MCLA-arm64.apk. Watch the exact pushed commit, verify the downloaded artifact, then copy it into /sdcard/cache.
 
 ### Open compatibility work
 
@@ -58,19 +48,23 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
   detected XDK symbol addresses are candidates, not proof of enabled HLE.
 - 6995 D3D layout has inferred/inherited fields that require validation.
 - Exception continuation, setjmp/longjmp and uncommon SPR/syscall paths stop explicitly; they need a real Android implementation.
+- Generated output includes 23 explicit undecoded-function stubs. Preserved entry coverage does not prove every entry has decoded executable code.
 - Gameplay/performance have not been verified. A build passing cannot close those questions.
 
-### Latest verification
+### Native XDK CRT work and real-device evidence
 
-- Initial pass finished: 62 CPU partitions passed. The two SIGBUS cases are being retried after atomic regeneration.
-- Generated hook adapters, image mappings, and a representative wrapper partition passed syntax checks.
-- First executable context test passed (all GPR/FPR/vector/CR state and 8 FPSCR modes); final rerun includes direct host-field assertions.
-- Helpers test continues to pass. All checks so far are native host checks, not APK builds.
+- Added direct native CPU memory copy 823DA950 and fill 823D9890, marked overridden before codegen.
+- Differential test passes 6,128 cases against generated originals, including stack scratch aliasing.
+- Recompiled with these overrides: 30,270 functions, 10,946 exact summaries. Integration regenerated atomically.
+- New file android/xex/crt_memory.cpp linked by cmake/xexrecomp_android.cmake.
+- Device log /sdcard/mcla/app_logs.txt: ADVAN 6781, MT6789, Mali-G57 MC2, Vulkan 1.1.177.
+  This cannot use upstream Vulkan 1.3 renderer without a substantial feature-backport.
+- /sdcard/mcla/diag_watchdog.txt reports thousands of pipeline skips and missing geometry.
+  Changed defaults to synchronous shader creation, query async=false and wait=500ms; shadow recorder off.
 
-### Ready for first CI build
+### Temporary continuation files
 
-- All 64 CPU partition syntax checks passed, including the clean retries of 43/44.
-- Native ARM64 helpers and final executable context tests passed; direct host-field assertions included.
-- Hook/image/representative adapter source checks passed against the patched SDK headers.
-- The effective-address displacement macro now wraps to 32 bits without relying on Windows-only edge mappings.
-- Final diff checks and branch push follow. APK delivery and gameplay remain unverified.
+- Host tools and checks: /tmp/mcla-xex-tools.
+- Clean source SDK: /tmp/mcla-xex-sdk.
+- Prepared config: /tmp/mcla-xex-config; raw generated output: /tmp/mcla-xex-generated.
+- Patched SDK headers: /tmp/mcla-rex-headers/include; dependencies: /tmp/mcla-deps/{simde,spdlog,fmt}.

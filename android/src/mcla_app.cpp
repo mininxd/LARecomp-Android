@@ -997,17 +997,17 @@ void MclaApp::ApplyHostDefaults() {
       {"render_target_trim_seconds", "20"},
       {"gpu_memory_pressure_percent", "80"},
       {"anisotropic_override", "0"},
-      // TBDR pacing & shader-compile stall elimination:
-      // - Keep FIFO vsync (mailbox spun the presenter at 200-400 FPS on Mali).
-      // - Never stall 440+ ms synchronously inside occlusion query pipeline compiles.
-      // - Allow MCLA invalid fetch constants so draws are not dropped/broken.
+      // Keep complete draws while the first-use pipeline compiles. The device
+      // logs showed thousands of skipped draws with asynchronous compilation,
+      // including occlusion queries that then incorrectly hid visible geometry.
+      // Driver and shader caches amortize compilation across later launches.
       {"vulkan_allow_present_mode_mailbox", "false"},
-      {"vulkan_occlusion_query_async_pipelines", "true"},
-      {"vulkan_occlusion_query_pipeline_wait_ms", "0"},
+      {"vulkan_occlusion_query_async_pipelines", "false"},
+      {"vulkan_occlusion_query_pipeline_wait_ms", "500"},
       {"vulkan_async_skip_incomplete_frames", "false"},
       {"vulkan_async_skip_incomplete_frames_max_ms", "16"},
       {"async_pipeline_wait_budget_ms", "16"},
-      {"async_shader_compilation", "true"},
+      {"async_shader_compilation", "false"},
       {"vulkan_async_placeholder_pipelines", "false"},
       {"vulkan_startup_pipeline_warm_budget_ms", "2000"},
       {"vulkan_threaded_submission_split_draws", "1000"},

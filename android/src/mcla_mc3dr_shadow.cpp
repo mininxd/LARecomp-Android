@@ -31,7 +31,7 @@ REX_EXTERN(__imp__sub_82178C40);
 REX_EXTERN(__imp__sub_82179AE0);
 REX_EXTERN(__imp__sub_8217A140);
 
-REXCVAR_DEFINE_BOOL(mcla_mc3dr_shadow, true, "MCLA",
+REXCVAR_DEFINE_BOOL(mcla_mc3dr_shadow, false, "MCLA",
                     "Mirror verified grcDevice PPC calls into Mc3drGrcDeviceHle shadow thread");
 
 namespace {
