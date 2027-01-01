@@ -53,6 +53,9 @@ tools/tours/*
 !tools/tests/
 tools/tests/*
 !tools/tests/deferred_timestamps.py
+!tools/tests/early_culling.py
+!tools/tests/dynamic_resolution.py
+!tools/tests/opaque_culling.py
 !tools/lfg_drift.py
 # the optional static analysis check (LLVM 23) and its reviewed baseline
 !tools/static_analysis/

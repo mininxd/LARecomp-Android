@@ -1,0 +1,155 @@
+diff --git a/include/rex/graphics/util/draw_culling.h b/include/rex/graphics/util/draw_culling.h
+new file mode 100644
+--- /dev/null
++++ b/include/rex/graphics/util/draw_culling.h
+@@ -0,0 +1,52 @@
++#pragma once
++
++#include <cstdint>
++#include <limits>
++
++namespace rex::graphics::draw_util {
++
++constexpr bool CanSkipDepthNeverDraw(bool rasterization_done, bool memexport_possible,
++                                    bool occlusion_query_active, bool depth_test_enabled,
++                                    bool depth_function_never, bool stencil_test_enabled) {
++  // Stencil's depth-fail operation and shader exports survive a failed depth test.
++  return rasterization_done && !memexport_possible && !occlusion_query_active &&
++         depth_test_enabled && depth_function_never && !stencil_test_enabled;
++}
++
++inline bool IsViewportScissorDisjoint(const uint32_t viewport_offset[2],
++                                     const uint32_t viewport_extent[2],
++                                     const uint32_t scissor_offset[2],
++                                     const uint32_t scissor_extent[2], uint32_t scale_x,
++                                     uint32_t scale_y) {
++  bool disjoint = false;
++  for (uint32_t axis = 0; axis < 2; ++axis) {
++    const uint64_t scale = axis ? scale_y : scale_x;
++    const uint64_t scissor_begin = uint64_t(scissor_offset[axis]) * scale;
++    const uint64_t scissor_size = uint64_t(scissor_extent[axis]) * scale;
++    const uint64_t viewport_begin = viewport_offset[axis];
++    const uint64_t viewport_end = viewport_begin + viewport_extent[axis];
++    // Retain invalid host rectangles and coordinates that lose integer precision in VkViewport.
++    if (!scale || scissor_begin > uint64_t(std::numeric_limits<int32_t>::max()) ||
++        scissor_size > uint64_t(std::numeric_limits<int32_t>::max()) - scissor_begin ||
++        viewport_end > (UINT64_C(1) << 24)) {
++      return false;
++    }
++    const uint64_t scissor_end = scissor_begin + scissor_size;
++    // A host-pixel guard retains edge coverage, including fractional sample locations.
++    disjoint |= viewport_end + 1 < scissor_begin || scissor_end + 1 < viewport_begin;
++  }
++  return disjoint;
++}
++
++constexpr uint64_t NormalizeOcclusionSamples(uint64_t samples, uint32_t scale_x,
++                                             uint32_t scale_y) {
++  const uint64_t scale = uint64_t(scale_x) * scale_y;
++  if (!samples || scale <= 1) {
++    return samples;
++  }
++  // Divide before rounding to avoid overflow; positive coverage must remain visible.
++  const uint64_t rounded = samples / scale + (samples % scale >= scale - scale / 2);
++  return rounded ? rounded : 1;
++}
++
++}  // namespace rex::graphics::draw_util
+diff --git a/include/rex/graphics/vulkan/command_processor.h b/include/rex/graphics/vulkan/command_processor.h
+--- a/include/rex/graphics/vulkan/command_processor.h
++++ b/include/rex/graphics/vulkan/command_processor.h
+@@ -1340,7 +1340,7 @@
+   uint64_t diag_last_report_us_ = 0;
+   uint64_t diag_interval_clear_rects_ = 0;
+   uint64_t diag_interval_placeholder_skips_ = 0;
+-  std::array<uint64_t, 5> diag_interval_culls_{};
++  std::array<uint64_t, 7> diag_interval_culls_{};
+   uint64_t diag_interval_index_binds_ = 0;
+   uint64_t diag_interval_index_bind_skips_ = 0;
+   uint64_t diag_interval_sampler_uses_ = 0;
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -32,6 +32,7 @@
+ #include <rex/logging.h>
+ #include <rex/math.h>
+ #include <rex/graphics/util/draw.h>
++#include <rex/graphics/util/draw_culling.h>
+ #include <rex/graphics/flags.h>
+ #include <rex/graphics/pipeline/shader/shader.h>
+ #include <rex/graphics/pipeline/shader/spirv_translator.h>
+@@ -4278,9 +4279,11 @@
+   }
+   REXGPU_INFO(
+       "[DIAG] Draw/Cull breakdown (5s): sigs={} degen={} zero_scissor={} dual_cull={} "
+-      "no_write={} empty_vp={} clear_rect={} pskip={} index={}/{} sampler={}/{}",
++      "no_write={} empty_vp={} depth_never={} vp_scissor={} clear_rect={} pskip={} "
++      "index={}/{} sampler={}/{}",
+       diag_logged_shader_sigs_.size(), diag_interval_culls_[0], diag_interval_culls_[1],
+       diag_interval_culls_[2], diag_interval_culls_[3], diag_interval_culls_[4],
++      diag_interval_culls_[5], diag_interval_culls_[6],
+       diag_interval_clear_rects_, diag_interval_placeholder_skips_, diag_interval_index_binds_,
+       diag_interval_index_bind_skips_, diag_interval_sampler_uses_,
+       diag_interval_sampler_reuses_);
+@@ -5342,6 +5345,16 @@
+   VulkanShader::VulkanTranslation* vertex_shader_translation;
+   VulkanShader::VulkanTranslation* pixel_shader_translation;
+   bool memexport_writes_possible = memexport_used_vertex || memexport_used_pixel;
++
++  if (draw_util::CanSkipDepthNeverDraw(
++          is_rasterization_done, memexport_writes_possible, active_occlusion_query_.valid,
++          normalized_depth_control.z_enable,
++          normalized_depth_control.zfunc == xenos::CompareFunction::kNever,
++          normalized_depth_control.stencil_enable)) {
++    g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
++    ++diag_interval_culls_[5];
++    return true;
++  }
+
+   if (!memexport_writes_possible && !active_occlusion_query_.valid) {
+     bool degenerate_prim = (index_count == 0);
+@@ -5860,6 +5873,24 @@
+     ++diag_interval_culls_[4];
+     return true;
+   }
++  if (!memexport_writes_possible && !active_occlusion_query_.valid && is_rasterization_done &&
++      taa_frame_.up_state != 1 &&
++      primitive_processing_result.host_vertex_shader_type == Shader::HostVertexShaderType::kVertex &&
++      (prim_type == xenos::PrimitiveType::kTriangleList ||
++       prim_type == xenos::PrimitiveType::kTriangleStrip ||
++       prim_type == xenos::PrimitiveType::kTriangleFan) &&
++      !regs.Get<reg::PA_CL_CLIP_CNTL>().clip_disable &&
++      regs.Get<reg::PA_SU_SC_MODE_CNTL>().poly_mode == xenos::PolygonModeEnable::kDisabled) {
++    draw_util::Scissor cull_scissor;
++    draw_util::GetScissor(regs, cull_scissor);
++    if (draw_util::IsViewportScissorDisjoint(
++            viewport_info.xy_offset, viewport_info.xy_extent, cull_scissor.offset,
++            cull_scissor.extent, draw_resolution_scale_x, draw_resolution_scale_y)) {
++      g_culled_draw_counter.fetch_add(1, std::memory_order_relaxed);
++      ++diag_interval_culls_[6];
++      return true;
++    }
++  }
+   // Temporal AA: the scene's draws are jittered.
+   TaaJitterNdcOffset(prim_type, false, viewport_info.xy_extent, viewport_info.ndc_offset);
+
+@@ -7432,16 +7463,11 @@
+ }
+
+ uint64_t VulkanCommandProcessor::NormalizeOcclusionSamples(uint64_t samples) const {
+-  if (samples == 0 || !texture_cache_) {
++  if (!texture_cache_) {
+     return samples;
+   }
+-  uint64_t scale_x = texture_cache_->draw_resolution_scale_x();
+-  uint64_t scale_y = texture_cache_->draw_resolution_scale_y();
+-  uint64_t scale = scale_x * scale_y;
+-  if (scale <= 1) {
+-    return samples;
+-  }
+-  return (samples + (scale >> 1)) / scale;
++  return draw_util::NormalizeOcclusionSamples(samples, texture_cache_->draw_resolution_scale_x(),
++                                               texture_cache_->draw_resolution_scale_y());
+ }
+
+ void VulkanCommandProcessor::CheckSubmissionFenceAndDeviceLoss(uint64_t await_submission) {

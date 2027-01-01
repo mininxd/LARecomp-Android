@@ -1,0 +1,186 @@
+diff --git a/include/rex/graphics/command_processor.h b/include/rex/graphics/command_processor.h
+index 9f67643..3b25421 100644
+--- a/include/rex/graphics/command_processor.h
++++ b/include/rex/graphics/command_processor.h
+@@ -435,6 +435,8 @@ class CommandProcessor {
+     // The ratio (temporal_aa_upscale) the frame was started with.
+     double up_ratio = 1.0;
+     uint8_t up_state = 0;
++    // Recheck a rejected scale-only candidate when RB_SURFACE_INFO changes.
++    uint32_t up_last_surface = 0;
+     // The anti-aliasing draw was found in this frame.
+     bool hook = false;
+     uint32_t up_squeezed_draws = 0;
+diff --git a/src/graphics/temporal_aa.cpp b/src/graphics/temporal_aa.cpp
+index f0c7700..9177fc6 100644
+--- a/src/graphics/temporal_aa.cpp
++++ b/src/graphics/temporal_aa.cpp
+@@ -315,7 +315,9 @@ void CommandProcessor::TaaJitterNdcOffset(xenos::PrimitiveType primitive_type,
+     return;
+   }
+   ++taa_frame_.scene_draws;
+-  if (taa_frame_.up_state == 0) {
++  if (taa_frame_.up_state == 0 ||
++      (taa_frame_.scale_only && taa_frame_.up_armed && taa_frame_.up_state == 2 &&
++       register_file_->Get<reg::RB_SURFACE_INFO>().value != taa_frame_.up_last_surface)) {
+     TaaUpscaleDecide();
+   }
+   if (TaaDebug() == 7 && taa_up_frames_ % 300 == 1) {
+@@ -427,10 +429,10 @@ void CommandProcessor::TaaUpscaleDecide() {
+     taa_scene_path_ = path;
+     taa_scene_msaa_samples_ = msaa_samples;
+   };
+-  // At the scene's first draw of a frame that may be squeezed: gameplay is one
+-  // single-sampled surface of the output's width. The three-tile 4x MSAA worlds behind
+-  // the pause menu and the GPS map are not squeezed.
++  // Scale-only frames may encounter a shadow or auxiliary surface before the main scene.
++  // FSR keeps its first-draw decision because its jitter and history depend on it.
+   taa_frame_.up_state = 2;
++  taa_frame_.up_last_surface = register_file_->Get<reg::RB_SURFACE_INFO>().value;
+   if (!taa_frame_.up_armed) {
+     publish_scene_resolution(2);
+     return;
+@@ -439,23 +441,14 @@ void CommandProcessor::TaaUpscaleDecide() {
+   auto surface = regs.Get<reg::RB_SURFACE_INFO>();
+   uint32_t scale_x = 1, scale_y = 1;
+   HdrDrawResolutionScale(scale_x, scale_y);
+-  bool allow_scale_only_msaa = false;
+-#if REX_PLATFORM_ANDROID
+-  if (taa_frame_.scale_only && surface.msaa_samples != xenos::MsaaSamples::k1X) {
+-    if (auto cb = rex::graphics::d3d9vk::g_scale_only.load(std::memory_order_acquire)) {
+-      const uint32_t target_pct = uint32_t(std::clamp(REXCVAR_GET(scene_resolution_percent), 20, 100));
+-      allow_scale_only_msaa =
+-          cb(target_pct, 1u << uint32_t(surface.msaa_samples), uint32_t(surface.surface_pitch)) != 0;
+-    }
+-  }
+-#endif
+-  if (taa_frame_.scale_only &&
+-      (surface.msaa_samples == xenos::MsaaSamples::k1X || allow_scale_only_msaa) &&
++  // Stretch pipelines read single-sample images; MSAA passes stay at full size.
++  if (taa_frame_.scale_only && surface.msaa_samples == xenos::MsaaSamples::k1X &&
+       HdrHostRenderTargets()) {
+     const uint32_t pitch_px = surface.surface_pitch * scale_x;
+-    if (pitch_px >= 640 &&
++    const bool matching_pitch = pitch_px >= 640 &&
+         (!taa_up_.out_width ||
+-         (pitch_px >= taa_up_.out_width && pitch_px <= taa_up_.out_width + 160 * scale_x))) {
++         (pitch_px >= taa_up_.out_width && pitch_px <= taa_up_.out_width + 160 * scale_x));
++    if (matching_pitch) {
+       const uint32_t target_w = pitch_px;
+       const uint32_t target_h = hdr_output_height_ ? hdr_output_height_ : 720 * scale_y;
+       if (taa_up_.out_width != target_w || taa_up_.out_height != target_h) {
+@@ -470,7 +463,7 @@ void CommandProcessor::TaaUpscaleDecide() {
+     }
+     publish_scene_resolution(
+         taa_frame_.up_state == 1 ? 1 :
+-        (taa_up_.render_width >= taa_up_.out_width ? 6 : 4),
++        (matching_pitch && taa_up_.render_width >= taa_up_.out_width ? 6 : 4),
+         1u << uint32_t(surface.msaa_samples));
+     return;
+   }
+@@ -497,7 +490,8 @@ void CommandProcessor::TaaUpscaleDecide() {
+
+ bool CommandProcessor::TaaDrawSqueezed() const {
+   return taa_frame_.up_state == 1 && taa_frame_.in_scene &&
+-         register_file_->Get<reg::RB_SURFACE_INFO>().surface_pitch == taa_up_.scene_pitch;
++         register_file_->Get<reg::RB_SURFACE_INFO>().surface_pitch == taa_up_.scene_pitch &&
++         register_file_->Get<reg::RB_SURFACE_INFO>().msaa_samples == xenos::MsaaSamples::k1X;
+ }
+
+ float CommandProcessor::TaaPsParamGenScale() const {
+diff --git a/src/graphics/vulkan/command_processor.cpp b/src/graphics/vulkan/command_processor.cpp
+index f3376a7..552ca63 100644
+--- a/src/graphics/vulkan/command_processor.cpp
++++ b/src/graphics/vulkan/command_processor.cpp
+@@ -84,9 +84,9 @@ REXCVAR_DEFINE_BOOL(vulkan_hoist_shared_memory_uploads, true, "GPU/Vulkan",
+                     "instead of ending the render pass for every upload")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+-REXCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, !REX_PLATFORM_ANDROID, "GPU/Vulkan",
++REXCVAR_DEFINE_BOOL(vulkan_dynamic_rendering, true, "GPU/Vulkan",
+                     "Use VK_KHR_dynamic_rendering for Vulkan GPU emulation when supported by the "
+-                    "device (falls back to VkRenderPass otherwise; off by default on Android TBDR)")
++                    "device (automatic on Android; falls back to VkRenderPass otherwise)")
+     .lifecycle(rex::cvar::Lifecycle::kHotReload);
+
+ REXCVAR_DECLARE(bool, vulkan_require_fragment_stores_and_atomics);
+@@ -1130,6 +1130,11 @@ bool VulkanCommandProcessor::SetupContext() {
+   const VkDevice device = vulkan_device->device();
+   const ui::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->properties();
+   InitializeGpuTimer();
++#if REX_PLATFORM_ANDROID
++  REXGPU_INFO("Android Vulkan render path: {} (device dynamicRendering={})",
++              device_properties.dynamicRendering ? "dynamic rendering" : "VkRenderPass",
++              device_properties.dynamicRendering ? "yes" : "no");
++#endif
+
+   // The unconditional inclusion of the vertex shader stage also covers the case
+   // of manual index / factor buffer fetch (the system constants and the shared
+@@ -4457,7 +4462,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   SubmitBarriers(false);
+   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      vulkan_device->properties().dynamicRendering;
+
+   if (use_dynamic_rendering) {
+     if (in_render_pass_ && current_framebuffer_ == framebuffer &&
+@@ -4544,7 +4550,8 @@ void VulkanCommandProcessor::SubmitBarriersAndEnterRenderTargetCacheRenderPass(
+   SubmitBarriers(false);
+   const ui::vulkan::VulkanDevice* vulkan_device = GetVulkanDevice();
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      vulkan_device->properties().dynamicRendering;
+
+   if (use_dynamic_rendering) {
+     if (in_render_pass_ && current_framebuffer_ == framebuffer &&
+diff --git a/src/graphics/vulkan/pipeline_cache.cpp b/src/graphics/vulkan/pipeline_cache.cpp
+index 719f226..4c3a62f 100644
+--- a/src/graphics/vulkan/pipeline_cache.cpp
++++ b/src/graphics/vulkan/pipeline_cache.cpp
+@@ -3473,7 +3473,8 @@ bool VulkanPipelineCache::TryGetPipelineCreationArgumentsForDescription(
+
+   const ui::vulkan::VulkanDevice* const vulkan_device = command_processor_.GetVulkanDevice();
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      vulkan_device->properties().dynamicRendering;
+   VkRenderPass render_pass = VK_NULL_HANDLE;
+   if (!use_dynamic_rendering) {
+     render_pass =
+@@ -3934,7 +3935,8 @@ bool VulkanPipelineCache::EnsurePipelineCreated(const PipelineCreationArguments&
+   VkPipelineRenderingCreateInfo pipeline_rendering_create_info = {};
+   VkFormat color_attachment_formats[xenos::kMaxColorRenderTargets] = {};
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      vulkan_device->properties().dynamicRendering;
+   if (use_dynamic_rendering) {
+     pipeline_rendering_create_info.sType = VK_STRUCTURE_TYPE_PIPELINE_RENDERING_CREATE_INFO;
+     pipeline_rendering_create_info.pNext = nullptr;
+diff --git a/src/graphics/vulkan/render_target_cache.cpp b/src/graphics/vulkan/render_target_cache.cpp
+index 0a76ce8..7a46d49 100644
+--- a/src/graphics/vulkan/render_target_cache.cpp
++++ b/src/graphics/vulkan/render_target_cache.cpp
+@@ -2162,7 +2162,8 @@ bool VulkanRenderTargetCache::HdrRestoreColorTarget(uint32_t key, VkImageView un
+   bool msaa = rt->key().msaa_samples != xenos::MsaaSamples::k1X;
+   VkPipeline& pipeline = hdr_restore_pipelines_[msaa];
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && vulkan_device->properties().dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      vulkan_device->properties().dynamicRendering;
+   if (pipeline == VK_NULL_HANDLE) {
+     VkPipelineShaderStageCreateInfo stages[2] = {};
+     for (uint32_t i = 0; i < 2; ++i) {
+@@ -5225,7 +5226,8 @@ VkPipeline const* VulkanRenderTargetCache::GetTransferPipelines(TransferPipeline
+   const VkDevice device = vulkan_device->device();
+   const ui::vulkan::VulkanDevice::Properties& device_properties = vulkan_device->properties();
+   bool use_dynamic_rendering =
+-      REXCVAR_GET(vulkan_dynamic_rendering) && device_properties.dynamicRendering;
++      (REX_PLATFORM_ANDROID || REXCVAR_GET(vulkan_dynamic_rendering)) &&
++      device_properties.dynamicRendering;
+
+   VkRenderPass render_pass = VK_NULL_HANDLE;
+   if (!use_dynamic_rendering) {
