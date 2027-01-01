@@ -245,6 +245,18 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       mcla::d3d9_vk::DebugMetrics_UpdatePacing(
           static_cast<float>(disp_fps), static_cast<float>(disp_ms),
           static_cast<float>(p95_), cpu_pct_, gpu_vulkan_ms_);
+      const auto debug_metrics = mcla::d3d9_vk::DebugMetrics_GetSnapshot();
+      if (have_debug_metrics_) {
+        debug_interval_ =
+            mcla::d3d9_vk::DebugMetrics_GetInterval(debug_metrics, debug_metrics_);
+      } else {
+        // Start both sample windows here instead of showing startup totals.
+        have_debug_metrics_ = true;
+        last_logged_debug_metrics_ = debug_metrics;
+        last_counters_ = counters;
+        logged_ = now;
+      }
+      debug_metrics_ = debug_metrics;
       char gpu_reading[32];
       if (gpu_pct_ >= 0.0f) {
         std::snprintf(gpu_reading, sizeof(gpu_reading), "%.0f%%", gpu_pct_);
@@ -267,7 +279,12 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       const char* gpu_overlay_label = gpu_pct_ >= 0.0f ? "GPU" : "GPU queue avg";
 
       if (logging && now - logged_ >= std::chrono::seconds(5)) {
+        const double log_interval_ms =
+            std::chrono::duration<double, std::milli>(now - logged_).count();
         logged_ = now;
+        const auto debug_interval = mcla::d3d9_vk::DebugMetrics_GetInterval(
+            debug_metrics, last_logged_debug_metrics_);
+        last_logged_debug_metrics_ = debug_metrics;
         VulkanPerformanceCounters delta{
             CounterDelta(counters.pipeline_waits, last_counters_.pipeline_waits),
             CounterDelta(counters.pipeline_wait_us, last_counters_.pipeline_wait_us),
@@ -393,16 +410,17 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
           mcla::logx::WriteDriver("INFO", "PHASES", "%s", phase_summary.c_str());
         }
         {
-          const auto dsnap = mcla::d3d9_vk::DebugMetrics_GetSnapshot();
-          const std::string dline = mcla::d3d9_vk::DebugMetrics_FormatReportLine(dsnap);
+          const std::string dline = mcla::d3d9_vk::DebugMetrics_FormatReportLine(debug_metrics);
           if (std::FILE* ffp = std::fopen("/sdcard/mcla/frame_logs.txt", "a")) {
             std::fprintf(ffp,
-                         "fps=%.2f p50=%.2fms p95=%.2fms cpu=%.0f%% draws=%llu verts=%llu tris=%llu "
+                         "scope=interval interval_ms=%.0f presents=%u fps=%.2f p50=%.2fms p95=%.2fms "
+                         "cpu=%.0f%% draws=%llu verts=%llu tris=%llu vk_draws=%llu "
                          "rp=%llu dontcare=%llu resolves=%llu pskip=%llu shm_kb=%llu/%llu hot=%llu\n",
-                         fps_, p50_, p95_, cpu_pct_,
+                         log_interval_ms, debug_interval.frames, fps_, p50_, p95_, cpu_pct_,
+                         static_cast<unsigned long long>(debug_interval.draws),
+                         static_cast<unsigned long long>(debug_interval.verts),
+                         static_cast<unsigned long long>(debug_interval.tris),
                          static_cast<unsigned long long>(delta.draws),
-                         static_cast<unsigned long long>(dsnap.verts),
-                         static_cast<unsigned long long>(dsnap.tris),
                          static_cast<unsigned long long>(delta.render_passes),
                          static_cast<unsigned long long>(delta.rp_load_dont_care),
                          static_cast<unsigned long long>(delta.resolves),
@@ -462,7 +480,7 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
       const bool show_debug = REXCVAR_GET(mcla_debug_overlay);
       const std::string debug_line =
           show_debug ? mcla::d3d9_vk::DebugMetrics_FormatOverlayLine(
-                           mcla::d3d9_vk::DebugMetrics_GetSnapshot())
+                           debug_interval_, debug_metrics_)
                      : std::string();
       char text[384];
       if (have_scene_resolution) {
@@ -522,6 +540,10 @@ class FpsOverlayDialog final : public rex::ui::ImGuiDialog {
   bool last_perf_error_ = false;
   VulkanPerformanceCounters last_counters_{};
   VulkanPerformanceCounters counters_{};
+  mcla::d3d9_vk::DebugMetricsSnapshot last_logged_debug_metrics_{};
+  mcla::d3d9_vk::DebugMetricsSnapshot debug_metrics_{};
+  mcla::d3d9_vk::DebugMetricsInterval debug_interval_{};
+  bool have_debug_metrics_ = false;
   PerfTelemetry perf_{};
 };
 

@@ -2,6 +2,15 @@
 # Addresses and analysis from LARecomp (single tile and fence throttle are
 # credited there to BadassBaboon), used with its author's permission.
 
+# BeginTiledRendering's first sample-count comparison, before tile dimensions,
+# count, surface-cache keys and colour/depth descriptors are calculated. Some
+# menu/world passes request 4x directly, bypassing renderer+384. Apply the
+# latched no-AA mode here so the entire pass uses one consistent sample count.
+[[midasm_hook]]
+address = 0x8217A5B8
+name = "mcla_tiled_msaa"
+registers = ["r18"]
+
 # 0x8217A700 in grcDevice::BeginTiledRendering (sub_8217A470), after the tile
 # size and the tile count (0x827D42A4) have been computed and before the tile
 # rectangle loop. r7/r8 = tile width/height, r28/r25 = target width/height,

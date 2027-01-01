@@ -8,7 +8,7 @@
 namespace mcla::d3d9_vk {
 
 struct DebugMetricsSnapshot {
-  // Per-frame / cumulative geometry & batch metrics (mc3dr debug mode).
+  // Lifetime geometry & batch counters (since the last DebugMetrics_Reset).
   uint64_t draws = 0;
   uint64_t verts = 0;
   uint64_t tris = 0;
@@ -49,6 +49,19 @@ struct DebugMetricsSnapshot {
   float cpu_pct = 0.0f;
   float gpu_ms = -1.0f;
   uint32_t frames = 0;
+  uint64_t reset_count = 0;
+};
+
+// Geometry recorded between two snapshots, with the matching present count.
+// These counts include draw submissions across all passes, not unique geometry.
+struct DebugMetricsInterval {
+  uint64_t draws = 0;
+  uint64_t verts = 0;
+  uint64_t tris = 0;
+  uint64_t batches = 0;
+  uint64_t merged_draws = 0;
+  uint64_t rt_switches = 0;
+  uint32_t frames = 0;
 };
 
 // Lock-free recording helpers (safe from PPC, render, and GPU threads).
@@ -72,11 +85,14 @@ void DebugMetrics_RecordPresent();
 
 DebugMetricsSnapshot DebugMetrics_GetSnapshot();
 void DebugMetrics_Reset();
+DebugMetricsInterval DebugMetrics_GetInterval(const DebugMetricsSnapshot& current,
+                                              const DebugMetricsSnapshot& previous);
 
-// Compact single-line text for the top-right FPS/CPU pill overlay.
-std::string DebugMetrics_FormatOverlayLine(const DebugMetricsSnapshot& s);
+// Interval averages per recorded present, plus explicitly labeled shader totals.
+std::string DebugMetrics_FormatOverlayLine(const DebugMetricsInterval& interval,
+                                            const DebugMetricsSnapshot& totals);
 
-// Multi-metric structured line for /sdcard/mcla/debug_metrics.txt and frame_logs.txt.
+// Lifetime counters and current gauges for /sdcard/mcla/debug_metrics.txt.
 std::string DebugMetrics_FormatReportLine(const DebugMetricsSnapshot& s);
 
 }  // namespace mcla::d3d9_vk

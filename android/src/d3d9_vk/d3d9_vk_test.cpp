@@ -1236,12 +1236,46 @@ int main() {
   sh_log.RecordShader(0xABCDEFULL, true, true, 1000u, 400u, true);
   assert(sh_log.GetStats().unique_shaders == 1u && sh_log.GetStats().placeholder_hits == 1u);
   DebugMetrics_Reset();
+  const auto dm_start = DebugMetrics_GetSnapshot();
   DebugMetrics_RecordDraw(300u, 100u);
+  DebugMetrics_RecordPresent();
   DebugMetrics_UpdatePacing(24.0f, 41.6f, 52.0f, 65.0f, 18.5f);
   const auto dm_snap = DebugMetrics_GetSnapshot();
   assert(dm_snap.verts == 300u && dm_snap.tris == 100u);
-  assert(DebugMetrics_FormatOverlayLine(dm_snap).find("V:") == 0u);
-  assert(DebugMetrics_FormatReportLine(dm_snap).find("[MC3DR_DEBUG]") == 0u);
+  const auto dm_first = DebugMetrics_GetInterval(dm_snap, dm_start);
+  assert(dm_first.frames == 1u && dm_first.draws == 1u && dm_first.verts == 300u);
+  DebugMetrics_RecordDraw(6000u, 2000u);
+  DebugMetrics_RecordDraw(12000u, 4000u);
+  DebugMetrics_RecordDraw(6000u, 2000u);
+  DebugMetrics_RecordBatch(1u, 0u, 0u);
+  DebugMetrics_RecordBatch(0u, 0u, 0u);
+  DebugMetrics_RecordRtSwitch();
+  DebugMetrics_RecordPresent();
+  DebugMetrics_RecordPresent();
+  const auto dm_next = DebugMetrics_GetSnapshot();
+  const auto dm_interval = DebugMetrics_GetInterval(dm_next, dm_snap);
+  assert(dm_next.verts == 24300u && dm_interval.verts == 24000u);
+  assert(dm_interval.frames == 2u && dm_interval.draws == 3u);
+  assert(DebugMetrics_FormatOverlayLine(dm_interval, dm_next).find(
+             "V:12.0k T:4.0k D:1.5 B:1.0 M:0.5 RT:0.5 /frame") == 0u);
+  assert(DebugMetrics_FormatOverlayLine(DebugMetrics_GetInterval(dm_next, dm_next), dm_next)
+             .find("V:N/A T:N/A D:N/A") == 0u);
+  assert(DebugMetrics_FormatReportLine(dm_next).find("[MC3DR_DEBUG] scope=total") == 0u);
+  DebugMetrics_Reset();
+  // Reset detection must also work when replacement totals exceed the old sample.
+  for (unsigned i = 0; i < 4; ++i) {
+    DebugMetrics_RecordDraw(30000u, 10000u);
+    DebugMetrics_RecordBatch(1u, 0u, 0u);
+    DebugMetrics_RecordRtSwitch();
+    DebugMetrics_RecordPresent();
+  }
+  const auto dm_reset = DebugMetrics_GetSnapshot();
+  const auto dm_reset_interval = DebugMetrics_GetInterval(dm_reset, dm_next);
+  assert(dm_reset_interval.frames == 0u && dm_reset_interval.draws == 0u);
+  DebugMetrics_RecordDraw(600u, 200u);
+  DebugMetrics_RecordPresent();
+  const auto dm_after_reset = DebugMetrics_GetInterval(DebugMetrics_GetSnapshot(), dm_reset);
+  assert(dm_after_reset.frames == 1u && dm_after_reset.verts == 600u);
 
   // 50. Verify DynamicBufferArena alignment, wrap-around, and frame reset.
   DynamicBufferArena arena(128u);

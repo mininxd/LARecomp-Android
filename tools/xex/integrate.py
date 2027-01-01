@@ -6,6 +6,49 @@ import re
 from pathlib import Path
 from prepare import ANDROID
 
+# Audited helpers that neither access PPC state nor call back into guest code.
+# Keep this explicit: a newly added zero-argument hook may use implicit context.
+CONTEXT_FREE_HOOKS = frozenset({
+    'mcla_audio_mixer_done', 'mcla_audio_mixer_woke', 'mcla_audio_pump_signal',
+    'mcla_fence_spin', 'mcla_hook_skip_intro', 'mcla_script_blocked_button',
+    'mcla_script_blocked_highbeams', 'mcla_tsp_movie_adv', 'mcla_tsp_movie_start',
+    'mcla_tsp_movie_stop', 'mcla_tsp_native_pass', 'mcla_tsp_ui_update',
+    'mcla_use_real_delta',
+})
+
+
+def hook_adapter(name, ret, args, call):
+    text=f'extern {ret} {name}({args});\n{ret} xex_hook_{name}(XexContext& ctx,uint8_t* base) {{\n'
+    if name in CONTEXT_FREE_HOOKS:
+        if args.strip() or call.strip():
+            raise ValueError(f'context-free hook {name} gained arguments; review its adapter')
+        text+=(' return ' if ret=='bool' else ' ')+f'{name}();\n'
+    else:
+        argcall=call.replace('ctx.','host.')
+        text+=' auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);\n'
+        text+=(' auto result=' if ret=='bool' else ' ')+f'{name}({argcall});\n'
+        text+=' mcla::xex::FromHost(host,ctx);\n'
+        if ret=='bool': text+=' return result;\n'
+    return text+'}\n'
+
+
+def register_hook(hook):
+    """Describe a new register-only hook absent from the retained baseline."""
+    registers=hook.get('registers', [])
+    types=[]
+    for register in registers:
+        if re.fullmatch(r'[rf](?:[0-9]|[12][0-9]|3[01])', register):
+            types.append('PPCRegister')
+        elif re.fullmatch(r'cr[0-7]', register):
+            types.append('PPCCRRegister')
+        elif re.fullmatch(r'v(?:[0-9]|[1-9][0-9]|1[01][0-9]|12[0-7])', register):
+            types.append('PPCVRegister')
+        else:
+            raise ValueError(f'unsupported hook register: {register}')
+    ret='bool' if any(k in hook for k in ('jump_address_on_true','jump_address_on_false',
+                                        'return_on_true','return_on_false')) else 'void'
+    return ret, ', '.join(f'{t}& {r}' for t,r in zip(types,registers)), ', '.join(f'ctx.{r}' for r in registers)
+
 
 def write(path,text):
     text=text.rstrip()+"\n"
@@ -42,7 +85,10 @@ def integrate(source, config, output):
         for name,args in re.findall(r'\b(mcla_\w+)\(([^;()]*?)\)',text):
             if name in hooks and ('ctx.' in args or args in ('','base')): calls.setdefault(name,args)
     missing=set(hooks)-declarations.keys()
-    if missing: raise ValueError(f'hook declarations missing: {missing}')
+    for name in sorted(missing):
+        ret,args,call=register_hook(hooks[name])
+        declarations[name]=(ret,args)
+        calls[name]=call
     preamble='#include "xex_bridge.h"\n#include "generated/default/mcla_funcs.h"\n#include "ppc_recomp_shared.h"\n\n'
     for part in range(0,len(addresses),512):
         text=preamble
@@ -57,13 +103,7 @@ def integrate(source, config, output):
     for name,(ret,args) in sorted(declarations.items()):
         # Take the actual generated call: it includes implicit base/context arguments.
         if name not in calls: raise ValueError(f'hook call missing: {name}')
-        argcall=calls[name].replace('ctx.','host.')
-        text+=f'extern {ret} {name}({args});\n{ret} xex_hook_{name}(XexContext& ctx,uint8_t* base) {{\n'
-        text+=' auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);\n'
-        text+=(' auto result=' if ret=='bool' else ' ')+f'{name}({argcall});\n'
-        text+=' mcla::xex::FromHost(host,ctx);\n'
-        if ret=='bool': text+=' return result;\n'
-        text+='}\n'
+        text+=hook_adapter(name,ret,args,calls[name])
     # Imports are indexed in address order by the upstream generator.
     imports={int(a,16):int(slot) for path in source.glob('ppc_recomp.*.cpp')
              for a,slot in re.findall(r'PPC_FUNC\(__imp__sub_([0-9A-F]+)\) \{ ppc_import\(ctx, base, (\d+)\); \}',path.read_text())}

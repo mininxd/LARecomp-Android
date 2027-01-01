@@ -139,7 +139,7 @@ index b1d58b1c..6d0cc968 100644
 +    for (size_t i = 0; i < top_n; ++i) {
 +      const DiagShaderStats& s = sorted[i];
 +      REXGPU_INFO(
-+          "[DIAG] Top shader #{}/{}: vs={:016X} ps={:016X} draws={} verts={} rt0_fmt={} "
++          "[DIAG] Top shader interval totals #{}/{}: vs={:016X} ps={:016X} draws={} verts={} rt0_fmt={} "
 +          "depth_fmt={} {}x{}",
 +          i + 1, sorted.size(), s.vs_hash, s.ps_hash, s.draws, s.verts, s.rt0_fmt, s.depth_fmt,
 +          s.width, s.height);

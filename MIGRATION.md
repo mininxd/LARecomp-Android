@@ -6,6 +6,7 @@ Work branch: `xexrecomp-android`. The existing ReXGlue build remains on `main` u
 
 - Build APKs only in GitHub Actions. Download the artifact from the pushed commit, verify it, then copy it into `/sdcard/cache`.
 - Local native tool builds and source checks are permitted; no local Gradle/APK build.
+- Keep the original release version, 0.1.68 (code 68); CPU/performance builds must not increment it.
 - Game data lives at `/sdcard/mcla` and must never be committed or uploaded to CI.
 
 ## SDK and image
@@ -22,7 +23,7 @@ The approach is now a CPU migration with Android service adapters. A full Window
 port is separate unfinished work. Do not describe this as complete ReXGlue removal.
 
 - New C++ output: android/generated/xex, 30,270 functions, all 30,094 prior entries preserved.
-- 98 hook locations (97 distinct hooks), 47 existing native overrides, 246 native imports.
+- 99 hook locations (98 distinct hooks), 47 existing native overrides, 246 native imports.
 - ARM64 NEON port of the upstream CPU helpers under android/xex/runtime/cpu; upstream MIT license included.
 - Android bridge: android/xex/xex_bridge.cpp and .h. Per-thread nested frames, scalar/vector/CR/FPSCR conversion,
   native imports and callbacks, GPU MMIO forwarded to the existing Android handler.
@@ -80,3 +81,15 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - Delivery time: 2027-01-01T03:07:21.464614+00:00.
 - Downloaded archive and APK ZIP integrity checks passed; every packaged native library was verified as ARM64 ELF.
 - This follow-up records delivery only; the APK corresponds to the code commit above. No APK was built locally, installed, or gameplay-tested.
+
+### Android no-AA and bridge performance follow-up (January 1, 2027)
+
+- The supplied newer app log confirms Xbox360XEXRecomp e15b096 was selected. It does not establish an FPS improvement or complete gameplay compatibility.
+- Those logs show AA set off while some tiled menu/world passes still request 4x MSAA, fall back to 100% scene resolution, and present near 3.8 FPS. The renderer-wide mode did not cover those per-pass requests.
+- Added a hook at 8217A5B8, before BeginTiledRendering's first sample-count comparison. With AA off it changes the pass's 2x/4x request to 1x before tile dimensions/count, cache keys and paired colour/depth surfaces are calculated. The applied mode is latched at startup/swap, preserving the existing mode-change settling. No GPU register layout is changed after a surface is created.
+- Android startup explicitly disables swap FXAA and temporal AA alongside the existing AA-off preset. This needs device verification; single-sampled passes may still encounter other dynamic-resolution exclusions.
+- Removed full PPC/XEX context conversion from 13 audited no-argument hooks, including the GPU fence polling hook. Native imports, callbacks and register-dependent hooks retain full state conversion.
+- Regenerated the affected CPU partition and adapters from the supplied image. Hook tests execute generated bool/void adapters, verify untouched context bytes and fallback synchronization, and exercise the actual no-MSAA hook with AA enabled/disabled and 1x/2x/4x requests. The affected CPU partition and Android adapters passed host syntax checks against the pinned SDK headers.
+- Geometry overlay values now average submissions per recorded present. Frame-log draws/vertices/triangles share one interval; shader lifetime and shader interval totals are labeled separately. Vertices are neither capped nor dropped.
+- Focused metrics tests pass, including zero presents and reset recovery. The broader existing D3D9 host test cannot pass as checked in: duplicate a1 declarations prevent compilation; a temporary local rename exposed the older intercept-table count assertion at suite 22. The temporary unrelated test edit was restored.
+- The original run-68 APK manifest was downloaded and checked: versionName 0.1.68, versionCode 68. The workflow now holds both values fixed instead of the migration's 0.2 suffix/run-number changes.

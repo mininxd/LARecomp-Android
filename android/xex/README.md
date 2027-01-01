@@ -73,3 +73,24 @@ SDK Vulkan 1.3 renderer would not run on that device. The retained renderer now
 defaults to synchronous compilation so first-use draws and occlusion queries are
 not discarded, at the cost of compilation stalls. Existing explicit user settings
 still take precedence. Diagnostic shadow recording is off by default.
+
+
+## Android no-AA and hook overhead
+
+The generated CPU now applies AA-off at BeginTiledRendering before tile layout and
+surface selection. This covers per-pass 4x requests that bypassed the renderer's
+main AA field. Android startup also selects no swap FXAA and no temporal AA.
+The hook follows the applied startup/swap mode so live changes retain the existing
+single-tile settling. Actual device rendering and FPS still need verification.
+
+Thirteen audited no-argument hooks call their native C++ helpers directly, including
+the GPU fence polling loop. They do not access PPC state or call guest callbacks.
+All other hooks and native service boundaries retain complete context conversion.
+The generator rejects a direct hook if its argument signature changes.
+
+Run the host adapter and sample-selection check with:
+
+    python3 tools/xex/tests/hooks.py
+
+Set CXX if the host compiler is named differently. The APK workflow runs the same
+check and retains the original version 0.1.68 (code 68).

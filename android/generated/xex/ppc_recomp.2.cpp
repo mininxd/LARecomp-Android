@@ -66631,6 +66631,7 @@ loc_8217A5B0:
 	r7 = r28;
 	// 8217A5B4 or r8, r25, r25
 	r8 = r25;
+	ctx.r[1] = r1; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; xex_hook_mcla_tiled_msaa(ctx, base); Xex_RELOAD;
 	// 8217A5B8 cmpi cr6, r18, 1
 	cr6 = ppc_cmps(int32_t(r18), 1, xer_so);
 	// 8217A5BC bc 12, 25, 0x8217A5C8
@@ -66693,7 +66694,7 @@ loc_8217A5EC:
 	// 8217A624 rlwinm r6, r10, 2, 0, 29
 	r6 = ppc_rotl32(r10, 2) & 0xFFFFFFFCull;
 	// 8217A628 twi r6, r11, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r11)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A628u, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r11)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A628u, "twi"); }
 	// 8217A62C add r11, r10, r6
 	r11 = r10 + r6;
 	// 8217A630 rlwinm r4, r27, 1, 0, 30
@@ -66719,21 +66720,21 @@ loc_8217A5EC:
 	// 8217A658 divw r11, r4, r6
 	r11 = ppc_divw(r4, r6);
 	// 8217A65C twi r6, r3, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r3)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A65Cu, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r3)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A65Cu, "twi"); }
 	// 8217A660 addi r3, r10, -1
 	r3 = r10 - 1ull;
 	// 8217A664 stw r11, -104(r16)
 	ppc_st32(Xex_DISP(r16, -104), r11);
 	// 8217A668 twi r5, r31, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r31)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A668u, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r31)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A668u, "twi"); }
 	// 8217A66C andc r11, r6, r3
 	r11 = r6 & ~r3;
 	// 8217A670 twi r6, r6, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r6)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A670u, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r6)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A670u, "twi"); }
 	// 8217A674 twi r5, r5, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r5)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A674u, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r5)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A674u, "twi"); }
 	// 8217A678 twi r5, r11, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r11)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A678u, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r11)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A678u, "twi"); }
 	// 8217A67C b 0x8217A700
 	goto loc_8217A700;
 loc_8217A680:
@@ -66754,7 +66755,7 @@ loc_8217A680:
 	// 8217A69C add r3, r11, r8
 	r3 = r11 + r8;
 	// 8217A6A0 twi r6, r10, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r10)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6A0u, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r10)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6A0u, "twi"); }
 	// 8217A6A4 rlwinm r3, r3, 5, 0, 26
 	r3 = ppc_rotl32(r3, 5) & 0xFFFFFFE0ull;
 	// 8217A6A8 addi r6, r6, -1
@@ -66782,7 +66783,7 @@ loc_8217A680:
 	// 8217A6D4 addi r11, r11, -1
 	r11 = r11 - 1ull;
 	// 8217A6D8 twi r6, r31, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r31)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6D8u, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r31)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6D8u, "twi"); }
 	// 8217A6DC rlwinm r10, r11, 1, 0, 31
 	r10 = ppc_rotl32(r11, 1) & 0xFFFFFFFFull;
 	// 8217A6E0 divw r11, r11, r5
@@ -66790,19 +66791,19 @@ loc_8217A680:
 	// 8217A6E4 addi r10, r10, -1
 	r10 = r10 - 1ull;
 	// 8217A6E8 twi r5, r3, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r3)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6E8u, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r3)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6E8u, "twi"); }
 	// 8217A6EC stw r11, -104(r16)
 	ppc_st32(Xex_DISP(r16, -104), r11);
 	// 8217A6F0 andc r6, r5, r10
 	r6 = r5 & ~r10;
 	// 8217A6F4 twi r6, r5, 0
-	if (ppc_trap_if(6, int64_t(int32_t(r5)), 0)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6F4u, "twi"); }
+	if (ppc_trap_if(6, int64_t(int32_t(r5)), 0)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6F4u, "twi"); }
 	// 8217A6F8 twi r5, r4, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r4)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6F8u, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r4)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6F8u, "twi"); }
 	// 8217A6FC twi r5, r6, -1
-	if (ppc_trap_if(5, int64_t(int32_t(r6)), -1)) { ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; ppc_trap(ctx, 0x8217A6FCu, "twi"); }
+	if (ppc_trap_if(5, int64_t(int32_t(r6)), -1)) { ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; ppc_trap(ctx, 0x8217A6FCu, "twi"); }
 loc_8217A700:
-	ctx.r[1] = r1; ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[12] = r12; ctx.r[14] = r14; ctx.r[15] = r15; ctx.r[16] = r16; ctx.r[17] = r17; ctx.r[18] = r18; ctx.r[19] = r19; ctx.r[20] = r20; ctx.r[25] = r25; ctx.r[27] = r27; ctx.r[28] = r28; ctx.r[31] = r31; ctx.f[31] = f31; ctx.cr[6] = cr6; ctx.ctr = ctr; ctx.xer_ca = xer_ca; xex_hook_mcla_single_tile(ctx, base); Xex_RELOAD;
+	ctx.r[3] = r3; ctx.r[4] = r4; ctx.r[5] = r5; ctx.r[6] = r6; ctx.r[7] = r7; ctx.r[8] = r8; ctx.r[9] = r9; ctx.r[10] = r10; ctx.r[11] = r11; ctx.r[31] = r31; ctx.cr[6] = cr6; xex_hook_mcla_single_tile(ctx, base); Xex_RELOAD;
 	// 8217A700 addi r11, r7, 159
 	r11 = r7 + 159ull;
 	// 8217A704 addi r10, r8, 31

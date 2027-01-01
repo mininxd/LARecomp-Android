@@ -99,7 +99,7 @@ REXCVAR_DEFINE_BOOL(mcla_vulkan_depth_convert, false, "MCLA",
     .lifecycle(rex::cvar::Lifecycle::kRequiresRestart);
 REXCVAR_DEFINE_STRING(mcla_anti_aliasing, "off", "MCLA",
                       "Anti-aliasing:\n"
-                      " off: none (default on Android)\n"
+                      " off: none, including tiled menu/world passes (default on Android)\n"
                       " msaa: the game's own 2x multisampling\n"
                       " fsr: AMD FSR 3.1, temporal (no MSAA), at native resolution or, with mcla_upscaling,\n"
                       "       drawing the scene smaller and upscaling it")
@@ -329,6 +329,9 @@ uint32_t PhasesToSkipThisFrame() {
 constexpr uint32_t kMsaaMode = 384;
 constexpr uint32_t kMsaaNone = 1;
 constexpr uint32_t kMsaaGame = 2;
+// Use the applied mode, not the live option: ApplyMsaa may delay a change until
+// the single-tile renderer has settled. The startup hook initializes it first.
+std::atomic<bool> g_tiled_msaa_enabled{false};
 
 // Whether FSR can be used: the GPU plugin's temporal_aa_available (unknown
 // until the first frame has ended; no where its runtime wasn't built or isn't
@@ -432,6 +435,7 @@ void ApplyMsaa(uint8_t* base) {
     REXLOG_INFO("perf options: anti-aliasing {}", want ? "on" : "off");
   }
   applied = want;
+  g_tiled_msaa_enabled.store(want != 0, std::memory_order_release);
 }
 
 // --- Ambient density ------------------------------------------------------------
@@ -642,6 +646,8 @@ void MclaApplyPreset() {
       {"mcla_pedestrians", "0.25"},
       {"mcla_parked_cars", "0.25"},
       {"mcla_anti_aliasing", "off"},
+      {"swap_post_effect", "none"},
+      {"temporal_aa", "off"},
       {"mcla_fullscreen_blur", "false"},
   };
   for (const auto& [name, value] : kAndroidGraphicsDefaults) {
@@ -794,11 +800,28 @@ bool mcla_foliage_shadows(PPCRegister& r11) {
 }
 
 bool mcla_msaa(PPCRegister& r11) {
-  if (AntiAliasing() == "msaa") {
+  const bool enabled = AntiAliasing() == "msaa";
+  g_tiled_msaa_enabled.store(enabled, std::memory_order_release);
+  if (enabled) {
     return false;
   }
   r11.u64 = 1;
   return true;
+}
+
+void mcla_tiled_msaa(PPCRegister& r18) {
+  if (g_tiled_msaa_enabled.load(std::memory_order_acquire)) {
+    return;
+  }
+  // r18 is a sample count (1, 2 or 4), not the Xenos encoded sample mode.
+  if (r18.u32 == 2 || r18.u32 == 4) {
+    static bool logged = false;
+    if (!logged) {
+      REXLOG_INFO("perf options: tiled MSAA {}x -> 1x before surface layout (AA off)", r18.u32);
+      logged = true;
+    }
+    r18.u64 = kMsaaNone;
+  }
 }
 
 bool mcla_impostor_search_guard(PPCRegister& r3) {

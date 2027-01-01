@@ -52,6 +52,9 @@ jobs:
             -o "$RUNNER_TEMP/mcla-crt-test"
           "$RUNNER_TEMP/mcla-crt-test"
 
+      - name: Check hook adapters and no-MSAA sample selection
+        run: python3 tools/xex/tests/hooks.py
+
       - name: Install Android SDK, NDK, and build dependencies
         shell: bash
         run: |
@@ -137,9 +140,11 @@ jobs:
           set -euo pipefail
           cd android
           chmod +x gradlew
+          # Preserve the release identity from the pre-migration APK (run 68).
+          # CPU recompilation and performance builds do not change app versions.
           ./gradlew assembleRelease --no-daemon \
-            -PversionCode="${{ github.run_number }}" \
-            -PversionName="0.2.${{ github.run_number }}-xex-cpu"
+            -PversionCode="68" \
+            -PversionName="0.1.68"
           cp app/build/outputs/apk/release/app-release.apk ../MCLA-arm64.apk
 
       - name: Verify APK alignment and signature

@@ -43,6 +43,7 @@ std::atomic<float> g_p95_ms{0.0f};
 std::atomic<float> g_cpu_pct{0.0f};
 std::atomic<float> g_gpu_ms{-1.0f};
 std::atomic<uint32_t> g_frames{0};
+std::atomic<uint64_t> g_reset_count{0};
 
 }  // namespace
 
@@ -145,6 +146,7 @@ DebugMetricsSnapshot DebugMetrics_GetSnapshot() {
   s.cpu_pct = g_cpu_pct.load(std::memory_order_relaxed);
   s.gpu_ms = g_gpu_ms.load(std::memory_order_relaxed);
   s.frames = g_frames.load(std::memory_order_relaxed);
+  s.reset_count = g_reset_count.load(std::memory_order_relaxed);
   return s;
 }
 
@@ -181,26 +183,54 @@ void DebugMetrics_Reset() {
   g_cpu_pct.store(0.0f, std::memory_order_relaxed);
   g_gpu_ms.store(-1.0f, std::memory_order_relaxed);
   g_frames.store(0, std::memory_order_relaxed);
+  g_reset_count.fetch_add(1u, std::memory_order_relaxed);
 }
 
-std::string DebugMetrics_FormatOverlayLine(const DebugMetricsSnapshot& s) {
-  const double v_k = static_cast<double>(s.verts) / 1000.0;
-  const double t_k = static_cast<double>(s.tris) / 1000.0;
+DebugMetricsInterval DebugMetrics_GetInterval(const DebugMetricsSnapshot& current,
+                                              const DebugMetricsSnapshot& previous) {
+  // Discard a sample spanning a reset (or counter wrap) and rebaseline next time.
+  if (current.reset_count != previous.reset_count || current.frames < previous.frames ||
+      current.draws < previous.draws || current.verts < previous.verts ||
+      current.tris < previous.tris || current.batches < previous.batches ||
+      current.merged_draws < previous.merged_draws ||
+      current.rt_switches < previous.rt_switches) {
+    return {};
+  }
+  return {current.draws - previous.draws,
+          current.verts - previous.verts,
+          current.tris - previous.tris,
+          current.batches - previous.batches,
+          current.merged_draws - previous.merged_draws,
+          current.rt_switches - previous.rt_switches,
+          current.frames - previous.frames};
+}
+
+std::string DebugMetrics_FormatOverlayLine(const DebugMetricsInterval& interval,
+                                            const DebugMetricsSnapshot& totals) {
   const double mspv_pct =
-      s.mspv_raw_bytes ? (100.0 * static_cast<double>(s.mspv_compressed_bytes) /
-                          static_cast<double>(s.mspv_raw_bytes))
-                       : 0.0;
+      totals.mspv_raw_bytes ? (100.0 * static_cast<double>(totals.mspv_compressed_bytes) /
+                               static_cast<double>(totals.mspv_raw_bytes))
+                            : 0.0;
   char buf[256]{};
+  if (interval.frames == 0) {
+    std::snprintf(buf, sizeof(buf),
+                  "V:N/A T:N/A D:N/A B:N/A M:N/A RT:N/A /frame | SH total:%llu/%llu MSPV:%.0f%%",
+                  static_cast<unsigned long long>(totals.shaders_valid_spirv),
+                  static_cast<unsigned long long>(totals.shaders_captured), mspv_pct);
+    return std::string(buf);
+  }
+  const double frames = static_cast<double>(interval.frames);
   std::snprintf(
       buf, sizeof(buf),
-      "V:%.1fk T:%.1fk D:%llu B:%llu M:%llu | RT:%llu SH:%llu/%llu MSPV:%.0f%%",
-      v_k, t_k,
-      static_cast<unsigned long long>(s.draws),
-      static_cast<unsigned long long>(s.batches),
-      static_cast<unsigned long long>(s.merged_draws),
-      static_cast<unsigned long long>(s.rt_switches),
-      static_cast<unsigned long long>(s.shaders_valid_spirv),
-      static_cast<unsigned long long>(s.shaders_captured),
+      "V:%.1fk T:%.1fk D:%.1f B:%.1f M:%.1f RT:%.1f /frame | SH total:%llu/%llu MSPV:%.0f%%",
+      static_cast<double>(interval.verts) / frames / 1000.0,
+      static_cast<double>(interval.tris) / frames / 1000.0,
+      static_cast<double>(interval.draws) / frames,
+      static_cast<double>(interval.batches) / frames,
+      static_cast<double>(interval.merged_draws) / frames,
+      static_cast<double>(interval.rt_switches) / frames,
+      static_cast<unsigned long long>(totals.shaders_valid_spirv),
+      static_cast<unsigned long long>(totals.shaders_captured),
       mspv_pct);
   return std::string(buf);
 }
@@ -213,7 +243,7 @@ std::string DebugMetrics_FormatReportLine(const DebugMetricsSnapshot& s) {
   char buf[512]{};
   std::snprintf(
       buf, sizeof(buf),
-      "[MC3DR_DEBUG] frames=%u fps=%.2f ms=%.2f p95=%.2f cpu=%.0f%% gpu_ms=%.2f "
+      "[MC3DR_DEBUG] scope=total frames=%u fps=%.2f ms=%.2f p95=%.2f cpu=%.0f%% gpu_ms=%.2f "
       "draws=%llu verts=%llu tris=%llu batches=%llu merged=%llu elided=%llu dirty_skips=%llu "
       "rt=%llu ds=%llu vdecl=%llu tex=%llu consts=%llu clears=%llu resolves=%llu tiling=%llu "
       "shaders=%llu/%llu pskip=%llu mspv=%.0f%% scale_forced=%llu "

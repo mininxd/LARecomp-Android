@@ -57,21 +57,15 @@ void xex_hook_mcla_ambient_zone(XexContext& ctx,uint8_t* base) {
 }
 extern void mcla_audio_mixer_done();
 void xex_hook_mcla_audio_mixer_done(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_audio_mixer_done();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_audio_mixer_woke();
 void xex_hook_mcla_audio_mixer_woke(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_audio_mixer_woke();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_audio_pump_signal();
 void xex_hook_mcla_audio_pump_signal(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_audio_pump_signal();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_bike_gyro_pos_smoothing(PPCRegister& f13);
 void xex_hook_mcla_bike_gyro_pos_smoothing(XexContext& ctx,uint8_t* base) {
@@ -143,10 +137,7 @@ bool xex_hook_mcla_edram_limit(XexContext& ctx,uint8_t* base) {
 }
 extern bool mcla_fence_spin();
 bool xex_hook_mcla_fence_spin(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
- auto result=mcla_fence_spin();
- mcla::xex::FromHost(host,ctx);
- return result;
+ return mcla_fence_spin();
 }
 extern void mcla_fixed_step_path(PPCRegister& r3, PPCRegister& f11);
 void xex_hook_mcla_fixed_step_path(XexContext& ctx,uint8_t* base) {
@@ -175,10 +166,7 @@ void xex_hook_mcla_frame_start(XexContext& ctx,uint8_t* base) {
 }
 extern bool mcla_hook_skip_intro();
 bool xex_hook_mcla_hook_skip_intro(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
- auto result=mcla_hook_skip_intro();
- mcla::xex::FromHost(host,ctx);
- return result;
+ return mcla_hook_skip_intro();
 }
 extern bool mcla_impostor_search_guard(PPCRegister& r3);
 bool xex_hook_mcla_impostor_search_guard(XexContext& ctx,uint8_t* base) {
@@ -324,15 +312,11 @@ bool xex_hook_mcla_present_interval(XexContext& ctx,uint8_t* base) {
 }
 extern void mcla_script_blocked_button();
 void xex_hook_mcla_script_blocked_button(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_script_blocked_button();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_script_blocked_highbeams();
 void xex_hook_mcla_script_blocked_highbeams(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_script_blocked_highbeams();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_script_button_read(PPCRegister& r3, PPCRegister& r30, PPCRegister& r11);
 void xex_hook_mcla_script_button_read(XexContext& ctx,uint8_t* base) {
@@ -392,6 +376,12 @@ extern void mcla_swf_context_enter(PPCRegister& r3);
 void xex_hook_mcla_swf_context_enter(XexContext& ctx,uint8_t* base) {
  auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_swf_context_enter(host.r3);
+ mcla::xex::FromHost(host,ctx);
+}
+extern void mcla_tiled_msaa(PPCRegister& r18);
+void xex_hook_mcla_tiled_msaa(XexContext& ctx,uint8_t* base) {
+ auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
+ mcla_tiled_msaa(host.r18);
  mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_traffic_lod(PPCRegister& f0);
@@ -504,21 +494,15 @@ void xex_hook_mcla_tsp_mapper(XexContext& ctx,uint8_t* base) {
 }
 extern void mcla_tsp_movie_adv();
 void xex_hook_mcla_tsp_movie_adv(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_tsp_movie_adv();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_tsp_movie_start();
 void xex_hook_mcla_tsp_movie_start(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_tsp_movie_start();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_tsp_movie_stop();
 void xex_hook_mcla_tsp_movie_stop(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_tsp_movie_stop();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_tsp_movie_tick(PPCRegister& r31);
 void xex_hook_mcla_tsp_movie_tick(XexContext& ctx,uint8_t* base) {
@@ -534,9 +518,7 @@ void xex_hook_mcla_tsp_native_entry(XexContext& ctx,uint8_t* base) {
 }
 extern void mcla_tsp_native_pass();
 void xex_hook_mcla_tsp_native_pass(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_tsp_native_pass();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_tsp_script_native(PPCRegister& r11);
 void xex_hook_mcla_tsp_script_native(XexContext& ctx,uint8_t* base) {
@@ -558,9 +540,7 @@ void xex_hook_mcla_tsp_thread_update(XexContext& ctx,uint8_t* base) {
 }
 extern void mcla_tsp_ui_update();
 void xex_hook_mcla_tsp_ui_update(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
  mcla_tsp_ui_update();
- mcla::xex::FromHost(host,ctx);
 }
 extern void mcla_ui_cam_ctrl(PPCRegister& r31, PPCRegister& f0);
 void xex_hook_mcla_ui_cam_ctrl(XexContext& ctx,uint8_t* base) {
@@ -638,10 +618,7 @@ void xex_hook_mcla_ui_scene_vec(XexContext& ctx,uint8_t* base) {
 }
 extern bool mcla_use_real_delta();
 bool xex_hook_mcla_use_real_delta(XexContext& ctx,uint8_t* base) {
- auto& host=mcla::xex::Host(ctx); mcla::xex::ToHost(ctx,host);
- auto result=mcla_use_real_delta();
- mcla::xex::FromHost(host,ctx);
- return result;
+ return mcla_use_real_delta();
 }
 extern void mcla_vehicle_telemetry(PPCRegister& r30);
 void xex_hook_mcla_vehicle_telemetry(XexContext& ctx,uint8_t* base) {
