@@ -39,8 +39,8 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - ARM64 helper and executable context conversion tests passed, including direct host-field assertions and eight FPSCR modes.
 - Native CRT differential check passed **6,128 cases** against extracted generated originals: seeded inputs, upper pointer bits, guard bytes, return values, nonvolatile GPRs, overlap in both directions, equal pointers and stack scratch aliasing. CI also runs this check on Ubuntu x86 before its Android build.
 - First migration commit: 8924b0f0596a66b6134928c965cf4b25babd62b6. GitHub run 53072367136 built the SDK and compiled every Android source, then failed linking MclaXexImports.
-- The generator now emits an external definition for that import table. The next build includes this fix, native CRT conversion and renderer default changes. APK delivery is pending a successful run.
-- Workflow: .github/workflows/apk_build.yml; artifact MCLA-arm64, APK MCLA-arm64.apk. Watch the exact pushed commit, verify the downloaded artifact, then copy it into /sdcard/cache.
+- The generator now emits an external definition for that import table. Commit c14ec20f57b601bc136643f66f512ecf8a353965 passed GitHub run 53078175904 with this fix, native CRT conversion and renderer default changes.
+- Workflow: .github/workflows/apk_build.yml; artifact MCLA-arm64, APK MCLA-arm64.apk. CI passed native differential tests, the release APK build, signature verification and 16 KB alignment verification.
 
 ### Open compatibility work
 
@@ -48,7 +48,7 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
   detected XDK symbol addresses are candidates, not proof of enabled HLE.
 - 6995 D3D layout has inferred/inherited fields that require validation.
 - Exception continuation, setjmp/longjmp and uncommon SPR/syscall paths stop explicitly; they need a real Android implementation.
-- Generated output includes 23 explicit undecoded-function stubs. Preserved entry coverage does not prove every entry has decoded executable code.
+- Static audit of all 23 undecoded-function stubs identifies switch-table bases introduced by heuristic entries in android/config/code_referenced.toml. Each table is built in r12 at A-24/A-20 and dispatched by bcctr at A-4; old bodies misdecode pointer words as lwz. Neither old nor new CPU output directly calls these stubs. Example: table 8226B5A4 in android/generated/xex/ppc_recomp.11.cpp and old mcla_recomp.50.cpp. No missing executable function was established within this set; runtime indirect behavior remains untested.
 - Gameplay/performance have not been verified. A build passing cannot close those questions.
 
 ### Native XDK CRT work and real-device evidence
@@ -68,3 +68,15 @@ port is separate unfinished work. Do not describe this as complete ReXGlue remov
 - Clean source SDK: /tmp/mcla-xex-sdk.
 - Prepared config: /tmp/mcla-xex-config; raw generated output: /tmp/mcla-xex-generated.
 - Patched SDK headers: /tmp/mcla-rex-headers/include; dependencies: /tmp/mcla-deps/{simde,spdlog,fmt}.
+
+### Delivered APK (January 1, 2027)
+
+- Successful code commit: c14ec20f57b601bc136643f66f512ecf8a353965 on xexrecomp-android.
+- GitHub run: 53078175904; artifact ID: 18377002537.
+- Run URL: https://github.com/mininxd/LARecomp-Android/actions/runs/53078175904.
+- Artifact archive SHA-256: 8d70d54c744f481fc68f54cec0538152b4b4102946d1e0cd8c1f109d98e85686 (matched GitHub metadata).
+- Copied APK: /sdcard/cache/MCLA-arm64.apk (38613718 bytes).
+- APK SHA-256: 287ff849bc33b0ee8902c2f24c06e5d9b580b55ccadde9f098f49dff253178ee (destination verified).
+- Delivery time: 2027-01-01T03:07:21.464614+00:00.
+- Downloaded archive and APK ZIP integrity checks passed; every packaged native library was verified as ARM64 ELF.
+- This follow-up records delivery only; the APK corresponds to the code commit above. No APK was built locally, installed, or gameplay-tested.
